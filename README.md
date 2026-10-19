@@ -37,6 +37,22 @@ Training uses the algorithms in our [verl](https://github.com/Chevolier/verl) fo
 - Capability = (Intelligence + Calibration) / 2.
 - Also reported: ECE, Brier, NLL, RPS and AUROC.
 
+## Evaluation
+
+Download [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) to `data/OpenDecisions/`. Then run:
+
+```bash
+scripts/eval_opendecisions.sh --model /path/to/Qwen3.5-9B --out outputs/opendecisions/qwen3_5_9b_zeroshot
+```
+
+- **What the script does:** it runs the dataset's `predict_letters.py` with one Docker container per GPU (image `verlai/verl:vllm018.dev1`), then merges the results.
+- **Outputs:** it writes `predictions.jsonl`, `score.txt` and `score.json` (from the official `score.py`), and `breakdown.txt` (`scripts/od_breakdown.py`). The breakdown compares accuracy with mean confidence per question type, family and tier.
+- **Options:** `--temperatures choice,yesno,score` sets per-type temperatures. Fit them on separate data, never on OpenDecisions. `--gpus N` sets the number of GPUs.
+
+| Model | Capability | Intelligence | Calibration | TVD |
+|---|---:|---:|---:|---:|
+| Qwen3.5-9B, zero-shot (T = 1) | 59.7 | 51.9 | 67.4 | 0.251 |
+
 ## References
 
 - Geuter, Cheng, Alvarez-Melis. *Releasing the Inner Jev: A Simple Recipe for Open Decision Models.* [arXiv 2610.17205](https://arxiv.org/abs/2610.17205)
