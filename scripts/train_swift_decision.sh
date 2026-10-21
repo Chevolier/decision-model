@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Train a decision model with ms-swift (generic_decision, letter readout over A..Z) on decider's data, LoRA rank 32,
+# data parallel over every GPU of this host, inside the training image.
+#
+#   scripts/train_swift_decision.sh /path/to/Qwen3.5-9B output/qwen35_9b_decision_lora32 [more swift sft arguments]
+#
+# Defaults follow Jeff's recipe (Releasing the Inner Jev): 400 steps of about 190 questions, LoRA learning rate 1e-4
+# (the paper's Qwen3.5-4B setting), warm-up to step 250, constant to 300, cosine to zero at 400. Later arguments
+# override earlier ones, so e.g. `--max_steps 800` or `--per_device_train_batch_size 4` can be appended.
+# Environment: NGPU (default all), IMAGE (default strands-decider-train:latest), MOUNT (default the EFS root),
+# DECIDER_SWIFT_DATA (default data/decider/swift).
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+MODEL=$(realpath "$1"); OUT=$(realpath -m "$2"); shift 2
+IMAGE=${IMAGE:-strands-decider-train:latest}
+MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
+NGPU=${NGPU:-$(nvidia-smi -L | wc -l)}
+DATA=${DECIDER_SWIFT_DATA:-$REPO/data/decider/swift}
+GLOBAL_BATCH=192                                   # questions per optimizer step
+PER_DEVICE=${PER_DEVICE:-6}
+ACCUM=$(( (GLOBAL_BATCH + NGPU * PER_DEVICE - 1) / (NGPU * PER_DEVICE) ))
+[[ -f "$DATA/train.jsonl" && -f "$DATA/val.jsonl" ]] || { echo "no converted data in $DATA (run scripts/decider_to_swift.py)" >&2; exit 1; }
+docker image inspect "$IMAGE" >/dev/null 2>&1 \
+    || { echo "image $IMAGE not found; build it with: docker build -f docker/train/Dockerfile -t $IMAGE ms-swift" >&2; exit 1; }
+mkdir -p "$OUT"
+echo "model $MODEL -> $OUT; $NGPU GPUs x $PER_DEVICE questions x $ACCUM accumulation = $(( NGPU * PER_DEVICE * ACCUM )) questions/step"
+
+docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
+    -v "$MOUNT:$MOUNT" -w "$REPO" -e NPROC_PER_NODE="$NGPU" -e DECIDER_SWIFT_DATA="$DATA" -e USE_HF=1 \
+    -e HF_HOME="${HF_HOME:-$MOUNT/hf_cache}" "$IMAGE" \
+    swift sft \
+        --model "$MODEL" --model_type generic_decision --task_type decision \
+        --external_plugins "$REPO/scripts/swift_decider_plugin.py" \
+        --dataset decider_train --val_dataset decider_val \
+        --loss_type distill_rps \
+        --tuner_type lora --lora_rank 32 --lora_alpha 64 --lora_dropout 0 --target_modules all-linear \
+        --torch_dtype bfloat16 --gradient_checkpointing true \
+        --per_device_train_batch_size "$PER_DEVICE" --per_device_eval_batch_size "$PER_DEVICE" \
+        --gradient_accumulation_steps "$ACCUM" \
+        --max_steps 400 --learning_rate 1e-4 --weight_decay 0 --max_grad_norm 1.0 \
+        --lr_scheduler_type warmup_stable_decay --warmup_steps 250 \
+        --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' \
+        --max_length 8192 --truncation_strategy delete \
+        --eval_steps 100 --save_steps 100 --save_total_limit 5 --logging_steps 10 \
+        --dataset_num_proc 16 --dataloader_num_workers 4 --seed 0 \
+        --output_dir "$OUT" "$@" 2>&1 | tee -a "$OUT/train.log"

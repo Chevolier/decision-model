@@ -1,0 +1,132 @@
+diff --git a/docs/source_en/BestPractices/Decision.md b/docs/source_en/BestPractices/Decision.md
+index ced7d65..5c0887f 100644
+--- a/docs/source_en/BestPractices/Decision.md
++++ b/docs/source_en/BestPractices/Decision.md
+@@ -386,12 +386,12 @@ Key parameters:
+ 
+ The `generic_decision` model type lets you convert **any text CausalLM** into a JEV-style decision model. Unlike the three model-specific paths, this builds a randomly-initialized `JevVerbalizerHead` from the tokenizer — no factory weights required:
+ 
+-> **How `JevVerbalizerHead` works**: This is a lightweight verbalizer scoring head that introduces no additional neural network layers — it directly reuses the base CausalLM's `lm_logits`. At the last token position of each question's prompt, it applies `log_softmax` to `lm_logits`, then gathers the log-probabilities of the verbalizer tokens corresponding to the question's `kind`. The three kinds map to **24 fixed verbalizer tokens**:
+-> - `noul` (2): `false`, `true`
+-> - `score` (6): `0`, `1`, `2`, `3`, `4`, `5`
+-> - `choice` (16): `A` … `P`
++> **How `JevVerbalizerHead` works**: This is a lightweight verbalizer scoring head that introduces no additional neural network layers — it directly reuses the base CausalLM's `lm_logits`. At the last token position of each question's prompt, it applies `log_softmax` to `lm_logits`, then gathers the log-probabilities of the **option letters**. `GenericDecisionTemplate` writes a letter before every option of every kind (`A) ...`, `B) ...`), so all three kinds use a letter readout over at most **26 options (A–Z)**:
++> - `noul` (2): `A`, `B` (the question's two options, false first)
++> - `score` (≤ 26): `A` … `Z` (levels in order, lowest first)
++> - `choice` (≤ 26): `A` … `Z`
+ >
+-> Each verbalizer token has a trainable fp32 bias scalar (24 in total), plus 3 per-kind temperature parameters. The forward pass computes `z = (log_prob + bias) / temperature`, followed by a softmax over the question's own option set. The `from_tokenizer` construction path resolves these 24 token IDs from the tokenizer, zero-initializes the bias, and unit-initializes the temperatures, so the head can be jointly trained with a LoRA adapter starting from a random state.
++> Each kind has its own block of trainable fp32 bias scalars (2 + 26 + 26 = 54), plus 3 per-kind temperature parameters. The forward pass computes `z = (log_prob + bias) / temperature`, followed by a softmax over the question's own option set. The `from_tokenizer` construction path resolves the letter token IDs from the tokenizer, zero-initializes the bias, and unit-initializes the temperatures, so the head can be jointly trained with a LoRA adapter starting from a random state. Because noul and score options are read through their letters, their option texts are used as given (the canonical `false/true` and `0..5` are only the defaults when a record has none).
+ 
+ ```bash
+ USE_HF=0 \
+diff --git a/swift/dataset/preprocessor/decision.py b/swift/dataset/preprocessor/decision.py
+index b1c924d..51037f9 100644
+--- a/swift/dataset/preprocessor/decision.py
++++ b/swift/dataset/preprocessor/decision.py
+@@ -767,9 +767,11 @@ class OmniJevPreprocessor(ScoringPreprocessor):
+ class GenericDecisionPreprocessor(JevPreprocessor):
+     """Generic decision preprocessor: same layout as ``JevPreprocessor``, for any CausalLM.
+ 
+-    Reuses ``JevPreprocessor``'s fan-out (one row per question), canonical option enforcement for
+-    noul/score (the verbalizer head always reads the fixed tokens), and permissive field lookup.
+-    The only difference is the template that consumes the output (``GenericDecisionTemplate`` vs
+-    ``JevTemplate``), which renders the same bare prompt layout for any text CausalLM.
++    Reuses ``JevPreprocessor``'s fan-out (one row per question) and permissive field lookup. The
++    generic head reads option letters for every kind (``GenericDecisionTemplate`` letters all
++    options), so noul/score keep the record's own option texts; the canonical ``false/true`` and
++    ``0..5`` are only the defaults when a record has none.
+     """
+-    pass
++
++    def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
++        return ScoringPreprocessor._resolve_options(self, question)
+diff --git a/swift/model/decision_head.py b/swift/model/decision_head.py
+index 27e0508..ce77a69 100644
+--- a/swift/model/decision_head.py
++++ b/swift/model/decision_head.py
+@@ -499,16 +499,24 @@ class JevVerbalizerHead(ScoringHead):
+         Returns:
+             A `JevVerbalizerHead` with zero-initialized bias and unit temperatures, ready for
+             joint training with a LoRA adapter on the base CausalLM.
++
++        Letter readout: every kind reads the option letters that `GenericDecisionTemplate` writes
++        before each option (A, B, ...), up to 26 options (A..Z). Each kind keeps its own bias block:
++        noul A..B, score A..Z, choice A..Z.
+         """
+-        noul_words = ['false', 'true']
+-        score_words = ['0', '1', '2', '3', '4', '5']
+-        choice_words = list(string.ascii_uppercase[:16])  # A..P
++        letters = list(string.ascii_uppercase)  # A..Z
++        noul_words, score_words, choice_words = letters[:2], letters, letters
+ 
+         verbalizer_ids = [
+             cls._resolve_verbalizer_token_id(tokenizer, w) for w in noul_words + score_words + choice_words
+         ]
+         bias = [0.0] * len(verbalizer_ids)
+-        ranges = dict(cls.DEFAULT_RANGES)
++        n_noul, n_score = len(noul_words), len(score_words)
++        ranges = {
++            'noul': (0, n_noul),
++            'score': (n_noul, n_noul + n_score),
++            'choice': (n_noul + n_score, len(verbalizer_ids)),
++        }
+         temperatures = dict(cls.DEFAULT_TEMPERATURES)
+         return cls(bias, verbalizer_ids, ranges, temperatures, head_temperature=1.0)
+ 
+diff --git a/swift/model/models/decision.py b/swift/model/models/decision.py
+index af03d0b..d2ab2e9 100644
+--- a/swift/model/models/decision.py
++++ b/swift/model/models/decision.py
+@@ -288,6 +288,13 @@ register_model(
+ class GenericDecisionLoader(ScoringModelLoader):
+     head_cls = JevVerbalizerHead
+ 
++    def get_processor(self, model_dir: str, config: PretrainedConfig) -> Processor:
++        # A text decision model: always the tokenizer, also for checkpoints that ship a multimodal processor
++        # (e.g. Qwen3.5), whose processor would otherwise be picked and lack the template's model_info.
++        from transformers import AutoTokenizer
++        self.auto_tokenizer_cls = AutoTokenizer
++        return super().get_processor(model_dir, config)
++
+     def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor,
+                   model_kwargs) -> PreTrainedModel:
+         model = ModelLoader.get_model(self, model_dir, config, processor, model_kwargs)
+diff --git a/swift/template/templates/decision.py b/swift/template/templates/decision.py
+index dc69f89..7fe5197 100644
+--- a/swift/template/templates/decision.py
++++ b/swift/template/templates/decision.py
+@@ -42,17 +42,19 @@ class DecisionTemplate:
+         [decision]:
+ 
+     Subclasses set ``_error_prefix`` for model-specific error messages and may override
+-    ``_max_choice_options`` to cap the number of ``choice`` options.
++    ``_max_choice_options`` to cap the number of ``choice`` options. With ``_letter_all_kinds``,
++    ``noul`` and ``score`` options are lettered too (``A) ...``), for heads that read the letters.
+     """
+     _error_prefix: str = 'Decision'
+     _max_choice_options: int = len(_OPTION_LETTERS)
++    _letter_all_kinds: bool = False
+ 
+     def _render_s1_prompt(self, fields: Dict[str, Any]) -> str:
+         kind = fields['kind']
+         options: List[str] = fields['options']
+-        if kind == 'choice':
++        if kind == 'choice' or self._letter_all_kinds:
+             if len(options) > self._max_choice_options:
+-                raise ValueError(f'{self._error_prefix} choice supports at most {self._max_choice_options} options, '
++                raise ValueError(f'{self._error_prefix} {kind} supports at most {self._max_choice_options} options, '
+                                  f'got {len(options)}.')
+             lines = [f'{_OPTION_LETTERS[i]}) {opt}' for i, opt in enumerate(options)]
+         else:
+@@ -134,8 +136,10 @@ register_template(QwenTemplateMeta(MLLMTemplateType.jev, template_cls=JevTemplat
+ 
+ 
+ class GenericDecisionTemplate(DecisionTemplate, Template):
++    """Letter readout for every kind: options are lettered A..Z and the head reads those letters."""
+ 
+     _error_prefix = 'Decision'
++    _letter_all_kinds = True
+ 
+ 
+ register_template(

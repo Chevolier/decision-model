@@ -38,3 +38,9 @@ wandb/
 .vscode/
 .idea/
 .DS_Store
+
+# ms-swift is cloned at a pinned commit and patched with patches/ms-swift-letter-readout.patch (see TRAINING.md)
+/ms-swift/
+
+# decider is a local copy of github.com/Mapika/decider (see TRAINING.md)
+/decider/
