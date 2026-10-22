@@ -1,20 +1,31 @@
 # Strands-Decider
 
-A Jev-style **decision model** built on **Qwen3.5-9B**.
+A Jev-style **decision model**, trained on Qwen3.5 and Gemma 4 backbones.
 
 You give it a state (text, a JSON record or a conversation) and one or more typed questions. For each question it returns a calibrated probability for every option. It takes one forward pass and reads a single output token, so no text is ever generated.
 
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `ms-swift/` | **Vendored [ms-swift](https://github.com/modelscope/ms-swift)** (upstream commit `5c7f3ae`, Apache-2.0) with our changes for decision models: a letter readout over A–Z for every question type in `generic_decision`, record option texts kept for yes/no and score, the tokenizer always used as the processor, and the `generic_decision_chat` template (SemIf's chat prompt). The changes are recorded against upstream in `patches/ms-swift-letter-readout.patch` |
+| `scripts/` | data build and conversion, training launchers, predictors and evaluation (see [TRAINING.md](TRAINING.md)) |
+| `decision_model/` | prompt module (quyet-v1/v2, semif) and decision-record conversion |
+| `docker/` | `eval` (verl + transformers 5.17 + quyet) and `train` (eval + this `ms-swift/` + flash-linear-attention) images |
+| `tests/` | unit tests for the prompt module and record conversion |
+| `decider/` | not in git: a local copy of [decider](https://github.com/Mapika/decider), for its data builders |
+
 ## How it decides
 
-1. Each question goes into a fixed prompt that lists the options as `A`, `B`, `C`, … (see [Prompt format](#prompt-format)). The model's chat template is used with thinking disabled.
-2. The model makes one prefill pass. Only the logits of the K option letters at the last position are read: `p = softmax(z[A..K] / T_type)`.
-3. Calibration comes from one temperature per question type, fitted on held-out data with T ≥ 1.
+1. Each question goes into a fixed prompt that lists the options as `A`, `B`, `C`, …. Models trained with ms-swift use either its bare decision layout or `generic_decision_chat` (the model's chat template, thinking off); see [TRAINING.md](TRAINING.md#prompt-templates). The evaluation-only prompts of other models are in [Prompt format](#prompt-format).
+2. The model makes one prefill pass. Only the logits of the K option letters at the last position are read. In the ms-swift models: `p = softmax((log P(letter) + b_kind) / T_kind)` over the question's options, with a trained bias per letter slot.
+3. Calibration comes from one temperature per question type, fitted after training on held-out data.
 
-| Type | Options | Output |
+| Type | Options (ms-swift models) | Output |
 |---|---|---|
-| `choice` | 2–16 labels | label, confidence, probabilities |
-| `score` | 2–16 ordered levels | expected level, probabilities |
-| `noul` (yes/no) | A = true, B = false | P(true) |
+| `choice` | 2–26 labels | label, confidence, probabilities |
+| `score` | 2–26 ordered levels, lowest first | expected level, probabilities |
+| `noul` (yes/no) | 2, false first | P(true) |
 
 ## Prompt format
 
@@ -53,7 +64,33 @@ Training uses the algorithms in our [verl](https://github.com/Chevolier/verl) fo
 - **S3 – thinking-teacher distillation:** RL-train a thinking-mode teacher with a confidence reward, then distill it into the single-token readout.
 - **S4 – recommended pipeline:** SFT, then proper scoring, then optional RL, then a temperature refit.
 
-**Step-by-step training guide: [TRAINING.md](TRAINING.md).** It trains Qwen3.5-9B on decider's mixture with a patched ms-swift (`generic_decision`, letter readout over A–Z, LoRA r32, multi-GPU), then evaluates on decider's held-out tasks and OpenDecisions.
+## Training with the vendored ms-swift
+
+**Step-by-step guide: [TRAINING.md](TRAINING.md).** It covers the environment, data, training and evaluation, and uses `ms-swift/` from this repository. The training image installs that copy, and the conda path installs it in editable mode:
+
+```bash
+# environment: Docker images (recommended)
+docker build -t strands-decider-eval:latest docker/eval
+docker build -f docker/train/Dockerfile -t strands-decider-train:latest ms-swift     # rebuild after editing ms-swift/
+# or a Python environment
+pip install "transformers==5.17.0" -e ./ms-swift datasets peft accelerate
+
+# data: decider's mixture -> ms-swift decision records
+scripts/build_decider_data.sh data/decider
+python scripts/decider_to_swift.py --mixture data/decider/mixture_full.pkl --out data/decider/swift
+
+# train (all GPUs, DDP, LoRA r32) and evaluate trained + zero-shot on OpenDecisions and decider's held-out tasks
+PER_DEVICE=12 scripts/run_experiment.sh /path/to/Qwen3.5-9B qwen35_9b_decision_lora32
+TEMPLATE=generic_decision_chat PER_DEVICE=4 scripts/run_experiment.sh /path/to/gemma-4-31B-it gemma4_31b_chat \
+    --learning_rate 2e-5 --target_regex "^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$"
+```
+
+| Experiment (decider data, LoRA r32, 400 steps × 192 questions) | OpenDecisions Capability (zero-shot → trained) | decider held-out accuracy |
+|---|---:|---:|
+| Exp2: Qwen3.5-2B, bare template | 35.7 → **54.0** | 0.762 |
+| Exp1: Qwen3.5-9B, bare template | 60.3 → **67.7** | 0.839 |
+| Exp3: Gemma-4-31B-it, bare template | 32.5 → **74.8** | 0.804 |
+| Exp4: Gemma-4-31B-it, `generic_decision_chat`, lr 2e-5 | running | |
 
 ## Data
 
@@ -111,7 +148,7 @@ scripts/eval_opendecisions.sh --model /path/to/Quyet-1.0-Large --out outputs/ope
 
 ## Status
 
-Planning stage. See the project plan in Notion.
+Exp1–3 done (see the table above); Exp4 (Gemma-4-31B-it with the chat template) is running. Plan, analysis and experiment notes are in Notion.
 
 
 Evaluate a model on OpenDecision

@@ -56,7 +56,7 @@ On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time w
 
 ### What was changed in ms-swift
 
-We use ms-swift at commit `5c7f3ae` plus **`patches/ms-swift-letter-readout.patch`** (6 files, +82/−17 lines). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
+The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below (6 files, +82/−17 lines, also recorded in **`patches/ms-swift-letter-readout.patch`**). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
 
 | File | Change |
 |---|---|
@@ -89,13 +89,17 @@ Everything else lives in this repository, outside ms-swift:
 
 ### 1.1 Code
 
+**ms-swift is vendored in `ms-swift/`.** It holds upstream modelscope/ms-swift at commit `5c7f3ae` with our changes already applied, so it needs no clone or patching. `patches/ms-swift-letter-readout.patch` records those changes against upstream, for review or for moving to a newer upstream:
+
+```bash
+git clone https://github.com/modelscope/ms-swift.git /tmp/ms-swift-new && cd /tmp/ms-swift-new && git apply $REPO/patches/ms-swift-letter-readout.patch
+```
+
+decider is not vendored: it holds the data builders and its Jev mapping.
+
 ```bash
 cd $REPO
-# ms-swift, pinned and patched
-git clone https://github.com/modelscope/ms-swift.git ms-swift
-(cd ms-swift && git checkout 5c7f3ae && git apply ../patches/ms-swift-letter-readout.patch)
-# decider (data builders and its Jev mapping); skip if decider/ is already here (this checkout has decider-ai 1.10.0)
-[ -d decider ] || git clone https://github.com/Mapika/decider.git decider
+[ -d decider ] || git clone https://github.com/Mapika/decider.git decider    # this project used decider-ai 1.10.0
 ```
 
 ### 1.2 Docker images (recommended)

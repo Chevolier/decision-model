@@ -1,5 +1,5 @@
-# Training image for ms-swift decision models: the evaluation image (verl, transformers 5.17, quyet) plus the patched
-# ms-swift in ./ms-swift (letter readout over A..Z for generic_decision) and flash-linear-attention, the fast Gated
+# Training image for ms-swift decision models: the evaluation image (verl, transformers 5.17, quyet) plus the vendored,
+# modified ms-swift in ./ms-swift (letter readout over A..Z for generic_decision) and flash-linear-attention, the fast Gated
 # DeltaNet kernels of Qwen3.5. Build it from the repository root, with ms-swift as the build context:
 #
 #   docker build -f docker/train/Dockerfile -t strands-decider-train:latest ms-swift

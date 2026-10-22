@@ -4,8 +4,8 @@ __pycache__/
 *.so
 *.egg-info/
 .eggs/
-build/
-dist/
+/build/
+/dist/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -19,13 +19,13 @@ venv/
 !.env.example
 
 # Data, models and training artifacts
-data/
-checkpoints/
-outputs/
-output/
-results/
-logs/
-wandb/
+/data/
+/checkpoints/
+/outputs/
+/output/
+/results/
+/logs/
+/wandb/
 *.safetensors
 *.bin
 *.pt
@@ -40,8 +40,6 @@ wandb/
 .idea/
 .DS_Store
 
-# ms-swift is cloned at a pinned commit and patched with patches/ms-swift-letter-readout.patch (see TRAINING.md)
-/ms-swift/
 
 # decider is a local copy of github.com/Mapika/decider (see TRAINING.md)
 /decider/
