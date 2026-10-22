@@ -39,9 +39,24 @@ $$p = \mathrm{softmax}_{\text{options}}\big((\log P(\text{letter}) + b_{\text{ki
 | `noul` (yes/no) | 2 | false first, then true (`A) no …`, `B) yes …`) |
 | `score` | 2–26 levels | lowest first (`A) 0: …`, `B) 1: …`) |
 
+### Prompt templates
+
+| `--template` | Prompt | Use |
+|---|---|---|
+| `generic_decision` (default) | the bare layout above, with no chat template | Exp1–3 |
+| `generic_decision_chat` | SemIf's chat prompt: a fixed system message ("Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. Respond with only its uppercase letter…"), then `{"evidence", "criterion", "options": [{"letter", "description"}]}` as the user turn, rendered with the model's chat template with thinking off (Qwen: `<think>\n\n</think>`; Gemma 4: an empty thought channel). The head reads the letters at the end of the generation prompt | chat models |
+
+Both use the same head and letter readout. The template must be the same for training and evaluation:
+- training: `--template generic_decision_chat`;
+- `run_experiment.sh`: `TEMPLATE=generic_decision_chat`;
+- OpenDecisions: `eval_opendecisions.sh --swift-template generic_decision_chat`;
+- held-out tasks: `swift infer --template generic_decision_chat`.
+
+On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time with the bare template and 0.82 with the chat template.
+
 ### What was changed in ms-swift
 
-We use ms-swift at commit `5c7f3ae` plus **`patches/ms-swift-letter-readout.patch`** (5 files, +38/−17 lines). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
+We use ms-swift at commit `5c7f3ae` plus **`patches/ms-swift-letter-readout.patch`** (6 files, +82/−17 lines). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
 
 | File | Change |
 |---|---|
@@ -50,6 +65,7 @@ We use ms-swift at commit `5c7f3ae` plus **`patches/ms-swift-letter-readout.patc
 | `swift/dataset/preprocessor/decision.py` | `GenericDecisionPreprocessor` keeps a record's own noul and score option texts. The canonical `false/true` and `0..5` are only the defaults when a record has none |
 | `swift/model/models/decision.py` | `GenericDecisionLoader` always loads the tokenizer. Qwen3.5 checkpoints ship a multimodal processor, which `get_template` cannot use |
 | `docs/source_en/BestPractices/Decision.md` | describes the letter readout |
+| `swift/template/templates/decision.py`, `swift/template/constant.py` | a second template, `generic_decision_chat` (see *Prompt templates* below) |
 
 Everything else lives in this repository, outside ms-swift:
 

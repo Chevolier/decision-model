@@ -48,6 +48,8 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--export", default=None, help="also write the decision records here")
+    ap.add_argument("--template", default=None,
+                    help="ms-swift template type, e.g. generic_decision_chat (default: the model type's, generic_decision)")
     a = ap.parse_args()
 
     with open(a.data, encoding="utf-8") as f:
@@ -67,7 +69,7 @@ def main() -> None:
 
     engine = TransformersEngine(a.model, model_type="generic_decision", task_type="decision",
                                 adapters=[a.adapters] if a.adapters else None, torch_dtype=torch.bfloat16,
-                                max_batch_size=a.batch_size)
+                                max_batch_size=a.batch_size, template_type=a.template)
     responses = engine.infer(rows, RequestConfig(), use_tqdm=True)
 
     with open(a.out, "w", encoding="utf-8") as out:

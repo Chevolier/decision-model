@@ -92,8 +92,20 @@ index af03d0b..d2ab2e9 100644
      def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor,
                    model_kwargs) -> PreTrainedModel:
          model = ModelLoader.get_model(self, model_dir, config, processor, model_kwargs)
+diff --git a/swift/template/constant.py b/swift/template/constant.py
+index 984e41d..359155c 100644
+--- a/swift/template/constant.py
++++ b/swift/template/constant.py
+@@ -137,6 +137,7 @@ class LLMTemplateType:
+     spark2_5 = 'spark2_5'
+ 
+     generic_decision = 'generic_decision'
++    generic_decision_chat = 'generic_decision_chat'
+ 
+ 
+ class RMTemplateType:
 diff --git a/swift/template/templates/decision.py b/swift/template/templates/decision.py
-index dc69f89..7fe5197 100644
+index dc69f89..dc22475 100644
 --- a/swift/template/templates/decision.py
 +++ b/swift/template/templates/decision.py
 @@ -42,17 +42,19 @@ class DecisionTemplate:
@@ -130,3 +142,53 @@ index dc69f89..7fe5197 100644
  
  
  register_template(
+@@ -147,6 +151,49 @@ register_template(
+         template_cls=GenericDecisionTemplate,
+         default_system=None))
+ 
++_SEMIF_SYSTEM = ('Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. '
++                 'Respond with only its uppercase letter, with no explanation or reasoning.')
++
++
++class GenericDecisionChatTemplate(GenericDecisionTemplate):
++    """SemIf's chat prompt for chat models (`--template generic_decision_chat`), with the same letter readout.
++
++    A fixed system message, then the question as one JSON object ``{"evidence", "criterion", "options": [{"letter",
++    "description"}]}``, rendered with the model's own chat template (thinking off, generation prompt added). The head
++    reads the option letters at the last token of the generation prompt, as in ``GenericDecisionTemplate``.
++    """
++
++    def _swift_encode(self, inputs: StdTemplateInputs):
++        fields = self._decision_fields(inputs)
++        options = fields['options']
++        if len(options) > self._max_choice_options:
++            raise ValueError(f'{self._error_prefix} {fields["kind"]} supports at most {self._max_choice_options} '
++                             f'options, got {len(options)}.')
++        payload = {
++            'evidence': fields['state'],
++            'criterion': fields['question'],
++            'options': [{
++                'letter': _OPTION_LETTERS[i],
++                'description': option
++            } for i, option in enumerate(options)],
++        }
++        messages = [{'role': 'system', 'content': _SEMIF_SYSTEM},
++                    {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]
++        chat_template = getattr(self.tokenizer, 'chat_template', None) or ''
++        kwargs = {'enable_thinking': False} if 'enable_thinking' in chat_template else {}
++        text = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
++        return [text], [0.], 0
++
++
++register_template(
++    TemplateMeta(
++        LLMTemplateType.generic_decision_chat,
++        prefix=[],
++        prompt=['{{QUERY}}'],
++        chat_sep=None,
++        template_cls=GenericDecisionChatTemplate,
++        default_system=None))
++
+ # Clef's fixed system prompt / chat scaffolding
+ # The whole sequence is assembled by hand (NOT via a chat template) so the token spans the
+ # JointSchemaHead pools over land exactly where encode_record puts them.

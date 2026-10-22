@@ -22,7 +22,8 @@
 #   levels) with the model's decider_config.json; --layout overrides its layout; --temperatures overrides its temperatures.
 # --predictor swift: scripts/predict_swift_decision.py, ms-swift's generic_decision model (letter readout over A..Z) with
 #   the LoRA checkpoint given by --adapters (omit it for zero-shot); its fitted temperatures come from the checkpoint's
-#   scoring_head.json. Runs in strands-decider-train:latest unless --image is given.
+#   scoring_head.json. Runs in strands-decider-train:latest unless --image is given. --swift-template selects the
+#   prompt template (e.g. generic_decision_chat, SemIf's chat prompt); it must match the one the model was trained with.
 #
 # The default image is docker/eval (verl plus a transformers that knows Gemma 4):
 #   docker build -t strands-decider-eval:latest docker/eval
@@ -42,10 +43,11 @@ PREDICTOR="decision"
 PROMPT="quyet-v1"
 LAYOUT=""
 ADAPTERS=""
+SWIFT_TEMPLATE=""
 IMAGE_SET=""
 TEMPS_SET=""
 
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -56,6 +58,7 @@ while [[ $# -gt 0 ]]; do
         --data-dir) DATA_DIR=$2; shift 2 ;;
         --image) IMAGE=$2; IMAGE_SET=1; shift 2 ;;
         --adapters) ADAPTERS=$2; shift 2 ;;
+        --swift-template) SWIFT_TEMPLATE=$2; shift 2 ;;
         --max-tokens) MAX_TOKENS=$2; shift 2 ;;
         --limit) LIMIT=$2; shift 2 ;;
         --predictor) PREDICTOR=$2; shift 2 ;;
@@ -111,7 +114,7 @@ predict_cmd() {
         echo "python -I $REPO/scripts/predict_quyet.py --model $MODEL --data shards/data_$shard --out shards/pred_$shard.jsonl"
     elif [[ "$PREDICTOR" == swift ]]; then
         echo "python -I $REPO/scripts/predict_swift_decision.py --model $MODEL ${ADAPTERS:+--adapters $ADAPTERS}" \
-             "--data shards/data_$shard --out shards/pred_$shard.jsonl"
+             "--data shards/data_$shard --out shards/pred_$shard.jsonl ${SWIFT_TEMPLATE:+--template $SWIFT_TEMPLATE}"
     elif [[ "$PREDICTOR" == decider ]]; then
         echo "python -I $REPO/scripts/predict_decider.py --model $MODEL --data shards/data_$shard --out shards/pred_$shard.jsonl" \
              "${LAYOUT:+--layout $LAYOUT} ${TEMPS_SET:+--temperatures $TEMPS} --max-state-tokens $MAX_TOKENS"

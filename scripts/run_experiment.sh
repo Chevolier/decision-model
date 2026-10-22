@@ -7,7 +7,8 @@
 #
 # Writes output/<name>/ (the run, via the launcher), outputs/opendecisions/<name>{,_zeroshot}/ (score.txt, score.json,
 # breakdown.txt), outputs/decider_heldout/<name>{,_zeroshot}.{jsonl,log} and outputs/experiments/<name>.txt (the
-# summary). Set SKIP_TRAIN=1 to evaluate an existing run, and HELDOUT_BATCH (default 4) for swift infer's batch size.
+# summary). Set SKIP_TRAIN=1 to evaluate an existing run, HELDOUT_BATCH (default 4) for swift infer's batch size, and
+# TEMPLATE (e.g. generic_decision_chat) to train and evaluate with another ms-swift decision template.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -18,17 +19,20 @@ cd "$REPO"
 mkdir -p outputs/experiments outputs/decider_heldout
 SUMMARY=outputs/experiments/$NAME.txt
 
-[[ -n "${SKIP_TRAIN:-}" ]] || scripts/train_swift_decision.sh "$MODEL" "output/$NAME" "$@"
+TEMPLATE=${TEMPLATE:-}
+[[ -n "${SKIP_TRAIN:-}" ]] || scripts/train_swift_decision.sh "$MODEL" "output/$NAME" ${TEMPLATE:+--template "$TEMPLATE"} "$@"
 CK=$(grep -oE "last_model_checkpoint: \S+" "output/$NAME/train.log" | tail -1 | awk '{print $2}')
 [[ -d "$CK" ]] || { echo "no checkpoint found in output/$NAME/train.log" >&2; exit 1; }
 echo "checkpoint $CK"
 
-scripts/eval_opendecisions.sh --model "$MODEL" --adapters "$CK" --out "outputs/opendecisions/$NAME" --predictor swift
-scripts/eval_opendecisions.sh --model "$MODEL" --out "outputs/opendecisions/${NAME}_zeroshot" --predictor swift
+scripts/eval_opendecisions.sh --model "$MODEL" --adapters "$CK" --out "outputs/opendecisions/$NAME" --predictor swift \
+    ${TEMPLATE:+--swift-template "$TEMPLATE"}
+scripts/eval_opendecisions.sh --model "$MODEL" --out "outputs/opendecisions/${NAME}_zeroshot" --predictor swift \
+    ${TEMPLATE:+--swift-template "$TEMPLATE"}
 
 heldout() {                                    # $1 tag, $2 GPU, $3 adapters argument (may be empty)
     docker run --rm --gpus "\"device=$2\"" -v "$MOUNT:$MOUNT" -w "$REPO" -e USE_HF=1 "$IMAGE" \
-        swift infer --model "$MODEL" --model_type generic_decision $3 \
+        swift infer --model "$MODEL" --model_type generic_decision $3 ${TEMPLATE:+--template "$TEMPLATE"} \
             --external_plugins scripts/swift_decider_plugin.py --val_dataset decider_heldout --metric acc \
             --max_batch_size "${HELDOUT_BATCH:-4}" --result_path "$REPO/outputs/decider_heldout/$1.jsonl" \
         > "outputs/decider_heldout/$1.log" 2>&1
@@ -38,7 +42,7 @@ heldout "${NAME}_zeroshot" 1 "" & b=$!
 wait $a; wait $b
 
 {
-    echo "experiment $NAME"; echo "model $MODEL"; echo "checkpoint $CK"
+    echo "experiment $NAME"; echo "model $MODEL"; echo "template ${TEMPLATE:-generic_decision}"; echo "checkpoint $CK"
     grep -E "temperature_calibration (done|CV)|base \(pre-training" "output/$NAME/train.log" | sed 's/.*temperature_calibration/temperature_calibration/'
     grep -oE "\{'train_runtime'[^}]*" "output/$NAME/train.log" | tail -1
     for t in "$NAME" "${NAME}_zeroshot"; do
