@@ -337,6 +337,13 @@ The launcher runs `swift sft` in `strands-decider-train:latest`. ms-swift starts
 | Evaluation and saving | validation every 100 steps; checkpoints every 100 steps (`--save_total_limit 5`) |
 | Temperatures | ms-swift's `temperature_calibration` callback fits a global and a per-kind temperature on `decider_val` after training (Brier objective, 2-fold cross-validated report) and writes them to `scoring_head.json` |
 
+**Weights & Biases.** The launcher adds `--report_to wandb` when W&B credentials exist (`WANDB_API_KEY`, or an `api.wandb.ai` entry in `~/.netrc`, which is mounted read-only into the container). It logs to project `decider` (`WANDB_PROJECT`), run name = the output folder (`WANDB_NAME`), and the key's default entity unless `WANDB_ENTITY` is set. `WANDB=0` turns it off. For a run started without it, `scripts/wandb_follow.py <run dir> --project decider` streams `logging.jsonl` to W&B afterwards or while training:
+
+```bash
+docker run -d --name wandb_follow -v $MOUNT:$MOUNT -v $HOME/.netrc:/root/.netrc:ro -w $REPO strands-decider-train:latest \
+  python scripts/wandb_follow.py output/qwen35_9b_decision_lora32/v0-<date> --project decider
+```
+
 Any extra argument goes to `swift sft` and overrides the defaults, for example `--max_steps 800`, `--learning_rate 5e-5` or `--lora_rank 64`. `NGPU=4` uses 4 GPUs (the accumulation is recomputed to keep 192 questions per step).
 
 **Outputs** (`output/qwen35_9b_decision_lora32/v0-<date>/`):
@@ -395,10 +402,10 @@ CK=output/qwen35_9b_decision_lora32/v0-<date>/checkpoint-400
 docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strands-decider-train:latest \
   swift infer --model $MOUNT/Models/Qwen3.5-9B --model_type generic_decision --adapters $CK \
     --external_plugins scripts/swift_decider_plugin.py --val_dataset decider_heldout --metric acc \
-    --max_batch_size 16 --result_path $CK/heldout_predictions.jsonl
+    --max_batch_size 4 --result_path $CK/heldout_predictions.jsonl
 ```
 
-Each result line has the per-option probabilities (`response: [{"index", "probs"}]`), and the log prints `{'acc': ...}`. For accuracy at the start, run the same command without `--adapters`.
+Keep `--max_batch_size` small (4): ms-swift's head builds full-vocabulary logits for every position, and a batch of 32 with one long prompt needed 111 GiB. Each result line has the per-option probabilities (`response: [{"index", "probs"}]`), and the log prints `{'acc': ...}`. For accuracy at the start, run the same command without `--adapters`.
 
 ### 4.3 OpenDecisions (the selection metric)
 
@@ -421,6 +428,18 @@ It then runs ms-swift's `TransformersEngine`: the same template, head, trained b
 Reference points on OpenDecisions (zero-shot, T = 1, from `README.md`): Qwen3.5-9B with the quyet-v1 prompt scores 60.6 and with the semif prompt 59.1. Quyet-1.0-Large scores 81.3, and Jeff-1.0-Large reports 85.1 on the OpenDecisions leaderboard. **OpenDecisions is used for model selection only; never train on it or fit temperatures on it.**
 
 ---
+
+### 4.4 Everything in one command
+
+`scripts/run_experiment.sh MODEL NAME [swift sft arguments]` trains with the launcher and then evaluates the trained checkpoint and the zero-shot base model on OpenDecisions and on decider's held-out tasks. It writes a summary to `outputs/experiments/NAME.txt`. For example:
+
+```bash
+PER_DEVICE=12 scripts/run_experiment.sh $MOUNT/Models/Qwen3.5-2B qwen35_2b_decision_lora32
+PER_DEVICE=4 scripts/run_experiment.sh $MOUNT/Models/gemma-4-31B-it gemma4_31b_decision_lora32 \
+    --target_regex "^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$"
+```
+
+Gemma 4 loads with its vision tower, so restrict LoRA to the language model with `--target_regex`. Otherwise `all-linear` would also adapt vision modules that never run on text. Results of Exp1–3 (Qwen3.5-2B, Qwen3.5-9B, Gemma-4-31B-it) are on the project's Notion experiments page.
 
 ## 5. Notes and limits
 

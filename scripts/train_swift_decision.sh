@@ -8,7 +8,10 @@
 # (the paper's Qwen3.5-4B setting), warm-up to step 250, constant to 300, cosine to zero at 400. Later arguments
 # override earlier ones, so e.g. `--max_steps 800` or `--per_device_train_batch_size 4` can be appended.
 # Environment: NGPU (default all), IMAGE (default strands-decider-train:latest), MOUNT (default the EFS root),
-# DECIDER_SWIFT_DATA (default data/decider/swift).
+# DECIDER_SWIFT_DATA (default data/decider/swift), PER_DEVICE (default 6).
+# Weights & Biases: on when W&B credentials exist (WANDB_API_KEY, or api.wandb.ai in ~/.netrc); WANDB=0 turns it
+# off. WANDB_PROJECT (default decider), WANDB_ENTITY (default: the key's default entity), WANDB_NAME (default: the
+# output folder's name).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -24,11 +27,20 @@ ACCUM=$(( (GLOBAL_BATCH + NGPU * PER_DEVICE - 1) / (NGPU * PER_DEVICE) ))
 docker image inspect "$IMAGE" >/dev/null 2>&1 \
     || { echo "image $IMAGE not found; build it with: docker build -f docker/train/Dockerfile -t $IMAGE ms-swift" >&2; exit 1; }
 mkdir -p "$OUT"
+REPORT=(--report_to tensorboard); WANDB_ARGS=()
+if [[ "${WANDB:-1}" != 0 ]] && { [[ -n "${WANDB_API_KEY:-}" ]] || grep -qs "machine api.wandb.ai" "$HOME/.netrc"; }; then
+    REPORT=(--report_to tensorboard wandb)
+    WANDB_ARGS=(-e WANDB_PROJECT="${WANDB_PROJECT:-decider}" -e WANDB_NAME="${WANDB_NAME:-$(basename "$OUT")}")
+    [[ -n "${WANDB_ENTITY:-}" ]] && WANDB_ARGS+=(-e WANDB_ENTITY="$WANDB_ENTITY")
+    [[ -n "${WANDB_API_KEY:-}" ]] && WANDB_ARGS+=(-e WANDB_API_KEY)
+    [[ -f "$HOME/.netrc" ]] && WANDB_ARGS+=(-v "$HOME/.netrc:/root/.netrc:ro")
+    echo "W&B: project ${WANDB_PROJECT:-decider}, run ${WANDB_NAME:-$(basename "$OUT")}"
+fi
 echo "model $MODEL -> $OUT; $NGPU GPUs x $PER_DEVICE questions x $ACCUM accumulation = $(( NGPU * PER_DEVICE * ACCUM )) questions/step"
 
 docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
     -v "$MOUNT:$MOUNT" -w "$REPO" -e NPROC_PER_NODE="$NGPU" -e DECIDER_SWIFT_DATA="$DATA" -e USE_HF=1 \
-    -e HF_HOME="${HF_HOME:-$MOUNT/hf_cache}" "$IMAGE" \
+    -e HF_HOME="${HF_HOME:-$MOUNT/hf_cache}" "${WANDB_ARGS[@]}" "$IMAGE" \
     swift sft \
         --model "$MODEL" --model_type generic_decision --task_type decision \
         --external_plugins "$REPO/scripts/swift_decider_plugin.py" \
@@ -44,4 +56,4 @@ docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=6710886
         --max_length 8192 --truncation_strategy delete \
         --eval_steps 100 --save_steps 100 --save_total_limit 5 --logging_steps 10 \
         --dataset_num_proc 16 --dataloader_num_workers 4 --seed 0 \
-        --output_dir "$OUT" "$@" 2>&1 | tee -a "$OUT/train.log"
+        "${REPORT[@]}" --output_dir "$OUT" "$@" 2>&1 | tee -a "$OUT/train.log"
