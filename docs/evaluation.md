@@ -1,0 +1,42 @@
+# Evaluation
+
+## Validation and temperatures (during training)
+
+`eval_loss` and `eval_acc` appear in `logging.jsonl` every 100 steps. The temperature-calibration lines at the end give accuracy, ECE, Brier and NLL on `decider_val` before and after training.
+
+## decider's held-out tasks
+
+```bash
+CK=output/qwen35_9b_decision_lora32/v0-<date>/checkpoint-400
+docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strands-decider:latest \
+  swift infer --model $MOUNT/Models/Qwen3.5-9B --model_type generic_decision --adapters $CK \
+    --external_plugins scripts/swift_decider_plugin.py --val_dataset decider_heldout --metric acc \
+    --max_batch_size 4 --result_path $CK/heldout_predictions.jsonl
+```
+
+Keep `--max_batch_size` small (4): ms-swift's head builds full-vocabulary logits for every position, and a batch of 32 with one long prompt needed 111 GiB. Each result line has the per-option probabilities (`response: [{"index", "probs"}]`), and the log prints `{'acc': ...}`. For accuracy at the start, run the same command without `--adapters`.
+
+## OpenDecisions (the selection metric)
+
+```bash
+# trained model (8 GPUs, one shard each)
+scripts/eval_opendecisions.sh --model $MOUNT/Models/Qwen3.5-9B --adapters $CK \
+    --out outputs/opendecisions/qwen35_9b_swift_lora32
+# the same prompt and readout, zero-shot (no adapter), for comparison
+scripts/eval_opendecisions.sh --model $MOUNT/Models/Qwen3.5-9B \
+    --out outputs/opendecisions/qwen35_9b_swift_zeroshot
+```
+
+`scripts/predict_swift_decision.py` renders each item with decider's Jev mapping:
+- choice options: `name: description`;
+- noul options: `no: …` / `yes: …`, false first;
+- score options: `i: description`.
+
+It then runs ms-swift's `TransformersEngine`: the same template, head, trained biases and fitted temperatures as training. The script writes `predictions.jsonl`, `score.txt` / `score.json` (the official `score.py`: Capability, Intelligence, Calibration, TVD) and `breakdown.txt` (accuracy against confidence per type, family and tier).
+
+- **Data:** download [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) to `data/OpenDecisions/` (or pass `--data-dir`).
+- **Template:** `--template generic_decision_chat` evaluates a model trained with the chat template; it must match training.
+- **Options:** `--gpus N` sets the number of GPUs (one container and shard each), `--limit N` scores N evenly spaced items for a smoke test, `--image` overrides `strands-decider:latest`.
+- **OpenDecisions is used for model selection only; never train on it or fit temperatures on it.**
+
+Earlier zero-shot reference points (other prompts and predictors, since removed from the repository): Qwen3.5-9B with Quyet's State / Question / Options prompt scored 60.6 and with SemIf's prompt 59.1 (T = 1); Quyet-1.0-Large with its own prompt and temperatures scored 81.3. Jeff-1.0-Large reports 85.1 on the OpenDecisions leaderboard.

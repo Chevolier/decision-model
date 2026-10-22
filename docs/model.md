@@ -1,0 +1,68 @@
+# Model: prompt, letter readout and the ms-swift changes
+
+## How the model decides
+
+Each question is one prompt (ms-swift's bare decision layout). **Every option is written behind a letter**, for all three question types.
+
+```
+[kind] score
+[state] On Oct 24, 2023, Sensor A-99 in the Cooling Unit logged a pressure of 450 psi (limit: 400 psi). ...
+[question] Rate the urgency of the situation based on the pressure reading and pending action.
+[options]
+A) 0: Reading is normal; no immediate action required.
+B) 1: Reading is slightly high; monitor over 24 hours.
+C) 2: Reading exceeds limit; requires immediate review.
+D) 3: Critical failure imminent; immediate shutdown needed.
+E) 4: Catastrophic event already occurred.
+[decision]:
+```
+
+The model makes one forward pass. At the last token, the head takes the log-probabilities of the letter tokens `A`, `B`, …, one per option. Each kind has its own trainable bias block, and the result is divided by the fitted temperature:
+
+$$p = \mathrm{softmax}_{\text{options}}\big((\log P(\text{letter}) + b_{\text{kind}}) / T_{\text{kind}}\big)$$
+
+| Kind | Options | Order |
+|---|---|---|
+| `choice` | 2–26 | as given (shuffled once per question in the training data) |
+| `noul` (yes/no) | 2 | false first, then true (`A) no …`, `B) yes …`) |
+| `score` | 2–26 levels | lowest first (`A) 0: …`, `B) 1: …`) |
+
+## Prompt templates
+
+| `--template` | Prompt | Use |
+|---|---|---|
+| `generic_decision` (default) | the bare layout above, with no chat template | Exp1–3 |
+| `generic_decision_chat` | SemIf's chat prompt: a fixed system message ("Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. Respond with only its uppercase letter…"), then `{"evidence", "criterion", "options": [{"letter", "description"}]}` as the user turn, rendered with the model's chat template with thinking off (Qwen: `<think>\n\n</think>`; Gemma 4: an empty thought channel). The head reads the letters at the end of the generation prompt | chat models (Exp4) |
+
+Both use the same head and letter readout. The template must be the same for training and evaluation:
+- training: `--template generic_decision_chat`;
+- `run_experiment.sh`: `TEMPLATE=generic_decision_chat`;
+- OpenDecisions: `eval_opendecisions.sh --swift-template generic_decision_chat`;
+- held-out tasks: `swift infer --template generic_decision_chat`.
+
+On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time with the bare template and 0.82 with the chat template.
+
+## What was changed in ms-swift
+
+The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below (6 files, +82/−17 lines, also recorded in **`patches/ms-swift-letter-readout.patch`**). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
+
+| File | Change |
+|---|---|
+| `swift/model/decision_head.py` | `JevVerbalizerHead.from_tokenizer` (used only by `generic_decision`) reads letters for every kind, A–Z. Before, choice read `A`–`P`, noul read `false`/`true` and score read `0`–`5` |
+| `swift/template/templates/decision.py` | `GenericDecisionTemplate` letters the options of every kind, not only choice |
+| `swift/dataset/preprocessor/decision.py` | `GenericDecisionPreprocessor` keeps a record's own noul and score option texts. The canonical `false/true` and `0..5` are only the defaults when a record has none |
+| `swift/model/models/decision.py` | `GenericDecisionLoader` always loads the tokenizer. Qwen3.5 checkpoints ship a multimodal processor, which `get_template` cannot use |
+| `docs/source_en/BestPractices/Decision.md` | describes the letter readout |
+| `swift/template/templates/decision.py`, `swift/template/constant.py` | a second template, `generic_decision_chat` (see *Prompt templates* above) |
+
+Everything else lives in this repository, outside ms-swift:
+
+| File | Role |
+|---|---|
+| `scripts/build_decider_data.sh` | builds decider's mixture (download and convert its ~95 public datasets) |
+| `scripts/decider_to_swift.py`, `decision_model/swift_records.py` | convert it into ms-swift decision records |
+| `scripts/swift_decider_plugin.py` | `--external_plugins` file that registers `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` |
+| `scripts/train_swift_decision.sh` | launches `swift sft` on every GPU, inside the image |
+| `scripts/predict_swift_decision.py` | OpenDecisions predictions through ms-swift's own inference engine |
+| `scripts/eval_opendecisions.sh` | sharded OpenDecisions evaluation and scoring |
+| `docker/Dockerfile` | the image for training and evaluation (verl + transformers 5.17 + the vendored ms-swift + flash-linear-attention) |

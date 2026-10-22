@@ -14,7 +14,7 @@ set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MODEL=$(realpath "$1"); NAME=$2; shift 2
 MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
-IMAGE=${IMAGE:-strands-decider-train:latest}
+IMAGE=${IMAGE:-strands-decider:latest}
 cd "$REPO"
 mkdir -p outputs/experiments outputs/decider_heldout
 SUMMARY=outputs/experiments/$NAME.txt
@@ -25,10 +25,10 @@ CK=$(grep -oE "last_model_checkpoint: \S+" "output/$NAME/train.log" | tail -1 | 
 [[ -d "$CK" ]] || { echo "no checkpoint found in output/$NAME/train.log" >&2; exit 1; }
 echo "checkpoint $CK"
 
-scripts/eval_opendecisions.sh --model "$MODEL" --adapters "$CK" --out "outputs/opendecisions/$NAME" --predictor swift \
-    ${TEMPLATE:+--swift-template "$TEMPLATE"}
-scripts/eval_opendecisions.sh --model "$MODEL" --out "outputs/opendecisions/${NAME}_zeroshot" --predictor swift \
-    ${TEMPLATE:+--swift-template "$TEMPLATE"}
+scripts/eval_opendecisions.sh --model "$MODEL" --adapters "$CK" --out "outputs/opendecisions/$NAME" \
+    ${TEMPLATE:+--template "$TEMPLATE"}
+scripts/eval_opendecisions.sh --model "$MODEL" --out "outputs/opendecisions/${NAME}_zeroshot" \
+    ${TEMPLATE:+--template "$TEMPLATE"}
 
 heldout() {                                    # $1 tag, $2 GPU, $3 adapters argument (may be empty)
     docker run --rm --gpus "\"device=$2\"" -v "$MOUNT:$MOUNT" -w "$REPO" -e USE_HF=1 "$IMAGE" \

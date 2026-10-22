@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Train a decision model with ms-swift (generic_decision, letter readout over A..Z) on decider's data, LoRA rank 32,
-# data parallel over every GPU of this host, inside the training image.
+# data parallel over every GPU of this host, inside the image (docker/Dockerfile).
 #
 #   scripts/train_swift_decision.sh /path/to/Qwen3.5-9B output/qwen35_9b_decision_lora32 [more swift sft arguments]
 #
 # Defaults follow Jeff's recipe (Releasing the Inner Jev): 400 steps of about 190 questions, LoRA learning rate 1e-4
 # (the paper's Qwen3.5-4B setting), warm-up to step 250, constant to 300, cosine to zero at 400. Later arguments
 # override earlier ones, so e.g. `--max_steps 800` or `--per_device_train_batch_size 4` can be appended.
-# Environment: NGPU (default all), IMAGE (default strands-decider-train:latest), MOUNT (default the EFS root),
+# Environment: NGPU (default all), IMAGE (default strands-decider:latest), MOUNT (default the EFS root),
 # DECIDER_SWIFT_DATA (default data/decider/swift), PER_DEVICE (default 6).
 # Weights & Biases: on when W&B credentials exist (WANDB_API_KEY, or api.wandb.ai in ~/.netrc); WANDB=0 turns it
 # off. WANDB_PROJECT (default decider), WANDB_ENTITY (default: the key's default entity), WANDB_NAME (default: the
@@ -16,7 +16,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MODEL=$(realpath "$1"); OUT=$(realpath -m "$2"); shift 2
-IMAGE=${IMAGE:-strands-decider-train:latest}
+IMAGE=${IMAGE:-strands-decider:latest}
 MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
 NGPU=${NGPU:-$(nvidia-smi -L | wc -l)}
 DATA=${DECIDER_SWIFT_DATA:-$REPO/data/decider/swift}
@@ -25,7 +25,7 @@ PER_DEVICE=${PER_DEVICE:-6}
 ACCUM=$(( (GLOBAL_BATCH + NGPU * PER_DEVICE - 1) / (NGPU * PER_DEVICE) ))
 [[ -f "$DATA/train.jsonl" && -f "$DATA/val.jsonl" ]] || { echo "no converted data in $DATA (run scripts/decider_to_swift.py)" >&2; exit 1; }
 docker image inspect "$IMAGE" >/dev/null 2>&1 \
-    || { echo "image $IMAGE not found; build it with: docker build -f docker/train/Dockerfile -t $IMAGE ms-swift" >&2; exit 1; }
+    || { echo "image $IMAGE not found; build it with: docker build -f docker/Dockerfile -t $IMAGE ms-swift" >&2; exit 1; }
 mkdir -p "$OUT"
 REPORT=(--report_to tensorboard); WANDB_ARGS=()
 if [[ "${WANDB:-1}" != 0 ]] && { [[ -n "${WANDB_API_KEY:-}" ]] || grep -qs "machine api.wandb.ai" "$HOME/.netrc"; }; then
