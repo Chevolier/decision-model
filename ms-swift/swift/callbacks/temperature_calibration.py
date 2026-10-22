@@ -48,6 +48,28 @@ def _brier_score(probs: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) 
     return float(per_question.mean())
 
 
+def _rps_score(probs: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
+    """Mean normalised ranked probability score over ordered options (score questions); lower is better.
+
+    nRPS = sum over the first K - 1 levels of (CDF(probs) - CDF(target))^2, divided by K - 1. Padded slots carry
+    no mass in either distribution, so they leave the cumulative sums unchanged.
+    """
+    probs, target = probs * mask, target * mask
+    gap2 = (probs.cumsum(dim=-1) - target.cumsum(dim=-1)).pow(2) * mask
+    n_real = mask.sum(dim=-1)
+    last = F.one_hot((n_real - 1).clamp(min=0), num_classes=mask.shape[-1]).bool()   # the K-th level adds 0
+    gap2 = gap2.masked_fill(last, 0.0)
+    return float((gap2.sum(dim=-1) / (n_real - 1).clamp(min=1).to(gap2.dtype)).mean())
+
+
+def _expected_level_error(probs: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
+    """Mean |E[level] - gold| / (K - 1) over score questions (OpenDecisions' score competence error)."""
+    levels = torch.arange(probs.shape[-1], dtype=probs.dtype)
+    expected = (probs * mask * levels).sum(dim=-1)
+    gold = target.argmax(dim=-1).to(probs.dtype)
+    return float(((expected - gold).abs() / (mask.sum(dim=-1) - 1).clamp(min=1).to(probs.dtype)).mean())
+
+
 def _nll_score(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor, temperature: float) -> float:
     """Mean NLL (cross-entropy) of ``softmax(logits / temperature)`` vs target, masked."""
     scaled = logits.float() / max(temperature, 1e-8)
@@ -106,6 +128,13 @@ class TemperatureCalibrationCallback(TrainerCallback):
             logger.warning(f'temperature_calibration: unknown SWIFT_CALIBRATION_LOSS='
                            f'{self.loss_name!r}, falling back to "brier".')
             self.loss_name = 'brier'
+        # The score kind's relative temperature can use its own objective: `rps` fits it by the ordinal ranked
+        # probability score instead of the shared loss. Default: the shared loss.
+        self.score_loss_name = os.environ.get('SWIFT_CALIBRATION_SCORE_LOSS', self.loss_name).lower().strip()
+        if self.score_loss_name not in ('brier', 'nll', 'rps'):
+            logger.warning(f'temperature_calibration: unknown SWIFT_CALIBRATION_SCORE_LOSS='
+                           f'{self.score_loss_name!r}, falling back to {self.loss_name!r}.')
+            self.score_loss_name = self.loss_name
         self.min_items = int(os.environ.get('SWIFT_CALIBRATION_MIN_ITEMS', MIN_CALIBRATION_ITEMS))
         self._base_metrics: Optional[Dict[str, float]] = None
         self._base_items = 0
@@ -215,7 +244,7 @@ class TemperatureCalibrationCallback(TrainerCallback):
                             f'{len(kind_items)} questions (< {self.min_items}); keeping '
                             f'relative T=1.0.')
                 continue
-            rel_t = self._fit_relative_temperature(kind_items, head_t)
+            rel_t = self._fit_relative_temperature(kind_items, head_t, self._kind_loss(kind))
             relative_ts[kind] = rel_t
             fitted_kinds.append(kind)
 
@@ -266,13 +295,15 @@ class TemperatureCalibrationCallback(TrainerCallback):
                 d = by_kind_report[kind]
                 parts.append(f'{KIND_NAMES[kind]}: T={d["temperature"]:.3f} '
                              f'(Brier {d["brier_before"]:.4f} -> {d["brier_after"]:.4f}, n={d["count"]})')
-        logger.info(f'temperature_calibration done (loss={self.loss_name}, '
+        logger.info(f'temperature_calibration done (loss={self.loss_name}, score loss={self.score_loss_name}, '
                     f'head_T={head_t:.3f}): {"; ".join(parts)}')
         logger.info(f'temperature_calibration CV (out-of-fold): '
                     f'accuracy={cv_metrics["accuracy"]:.4f}, '
                     f'ece={cv_metrics["ece"]:.4f}, '
                     f'brier={cv_metrics["brier"]:.4f}, '
-                    f'nll={cv_metrics["nll"]:.4f}')
+                    f'nll={cv_metrics["nll"]:.4f}' +
+                    (f', score nrps={cv_metrics["score_nrps"]:.4f}, score E-nMAE={cv_metrics["score_ev_nmae"]:.4f}'
+                     if 'score_nrps' in cv_metrics else ''))
         if self._base_metrics is not None:
             base = self._base_metrics
             logger.info(f'temperature_calibration: base (pre-training, n={self._base_items}) '
@@ -461,13 +492,17 @@ class TemperatureCalibrationCallback(TrainerCallback):
         logits, target, mask = self._stack_items(items)
         return self._fit_one_temperature(logits, target, mask)
 
-    def _fit_relative_temperature(self, items: List[Dict], head_t: float) -> float:
+    def _fit_relative_temperature(self, items: List[Dict], head_t: float, loss_name: Optional[str] = None) -> float:
         """Stage 2: fit per-kind relative T on logits already scaled by head_t."""
         logits, target, mask = self._stack_items(items)
         # Scale by head_t first, then fit a relative T on top.
         logits_scaled = logits / max(head_t, 1e-8)
-        rel_t = self._fit_one_temperature(logits_scaled, target, mask)
+        rel_t = self._fit_one_temperature(logits_scaled, target, mask, loss_name)
         return rel_t
+
+    def _kind_loss(self, kind: int) -> str:
+        from swift.model.decision_head import QUESTION_TYPES
+        return self.score_loss_name if kind == QUESTION_TYPES['score'] else self.loss_name
 
     @staticmethod
     def _stack_items(items: List[Dict]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -491,24 +526,32 @@ class TemperatureCalibrationCallback(TrainerCallback):
             padded_mask.append(mask)
         return (torch.stack(padded_logits), torch.stack(padded_target), torch.stack(padded_mask))
 
-    def _fit_one_temperature(self, logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
+    def _fit_one_temperature(self,
+                             logits: torch.Tensor,
+                             target: torch.Tensor,
+                             mask: torch.Tensor,
+                             loss_name: Optional[str] = None) -> float:
         """Fit a single scalar T on the given (logits, target, mask).
 
-        Dispatches to Brier (grid search + golden section) or NLL (LBFGS) based on
-        ``self.loss_name``.
+        Dispatches to Brier or RPS (grid search + golden section) or NLL (LBFGS) based on
+        ``loss_name`` (default ``self.loss_name``).
         """
         if logits.shape[0] == 0:
             return 1.0
-        if self.loss_name == 'nll':
+        loss_name = loss_name or self.loss_name
+        if loss_name == 'nll':
             return self._fit_temperature_nll(logits, target, mask)
+        if loss_name == 'rps':
+            return self._fit_temperature_brier(logits, target, mask, score_fn=_rps_score)
         return self._fit_temperature_brier(logits, target, mask)
 
     @staticmethod
-    def _fit_temperature_brier(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
-        """Find T that minimises Brier score of ``softmax(logits / T)`` vs target"""
+    def _fit_temperature_brier(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor, score_fn=None) -> float:
+        """Find T that minimises ``score_fn`` (default the Brier score) of ``softmax(logits / T)`` vs target"""
+        score_fn = score_fn or _brier_score
 
         def brier_at(T: float) -> float:
-            return _brier_score(_masked_softmax(logits / T, mask), target, mask)
+            return score_fn(_masked_softmax(logits / T, mask), target, mask)
 
         # Coarse grid.
         lo, hi = _GRID_LO, _GRID_HI
@@ -589,14 +632,17 @@ class TemperatureCalibrationCallback(TrainerCallback):
             for kind in range(n_kinds):
                 kind_train = [it for it in train_items if it['kind'] == kind]
                 if len(kind_train) >= self.min_items:
-                    fold_relative[fold][kind] = self._fit_relative_temperature(kind_train, fh)
+                    fold_relative[fold][kind] = self._fit_relative_temperature(kind_train, fh, self._kind_loss(kind))
                 else:
                     fold_relative[fold][kind] = 1.0
 
+        from swift.model.decision_head import QUESTION_TYPES
         confidences: List[float] = []
         correct: List[bool] = []
         briers: List[float] = []
         nlls: List[float] = []
+        score_nrps: List[float] = []
+        score_ev: List[float] = []
         for it in all_items:
             fold = half[it['record_id']]
             eval_fold = 1 - fold
@@ -612,13 +658,21 @@ class TemperatureCalibrationCallback(TrainerCallback):
             correct.append(pred == gold)
             briers.append(_brier_score(probs.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0)))
             nlls.append(_nll_score(logit.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), t))
+            if it['kind'] == QUESTION_TYPES['score']:
+                row = (probs.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0))
+                score_nrps.append(_rps_score(*row))
+                score_ev.append(_expected_level_error(*row))
 
-        return {
+        metrics = {
             'accuracy': float(np.mean(correct)) if correct else 0.0,
             'ece': _ece_score(confidences, correct),
             'brier': float(np.mean(briers)) if briers else 0.0,
             'nll': float(np.mean(nlls)) if nlls else 0.0,
         }
+        if score_nrps:
+            metrics['score_nrps'] = float(np.mean(score_nrps))
+            metrics['score_ev_nmae'] = float(np.mean(score_ev))
+        return metrics
 
     def _in_sample_metrics(self, all_items: List[Dict], head_t: float, relative_ts: Dict[int,
                                                                                          float]) -> Dict[str, float]:

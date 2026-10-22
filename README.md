@@ -24,7 +24,7 @@ Details: [docs/model.md](docs/model.md).
 
 ## Results
 
-All runs: decider data (192,680 question rows), LoRA r32, 192 questions × 400 steps, 8× B200.
+All runs: decider data (192,680 question rows), LoRA r32, 192 questions × 400 steps unless stated, 8× B200.
 
 | Experiment | OpenDecisions Capability, zero-shot → trained | Intelligence / Calibration (trained) | decider held-out accuracy (trained) |
 |---|---:|---:|---:|
@@ -32,6 +32,8 @@ All runs: decider data (192,680 question rows), LoRA r32, 192 questions × 400 s
 | Qwen3.5-9B, bare template | 60.3 → **67.7** | 53.2 / 82.2 | 0.839 |
 | Gemma-4-31B-it, bare template | 32.5 → **74.8** | 62.9 / 86.7 | 0.804 |
 | Gemma-4-31B-it, `generic_decision_chat`, lr 2e-5 | 72.7 → **81.2** | 73.0 / 89.4 | **0.849** |
+| Qwen3.5-9B, `generic_decision_chat` (Exp5) | running | | |
+| Gemma-4-31B-it, `generic_decision_chat`, lr 2e-5, 800 steps (Exp6) | queued | | |
 
 For reference: Jeff-1.0-Large (Gemma 4 31B) scores 85.1 and Jev 1.13 scores 80.1 (OpenDecisions leaderboard, 2026-10-15).
 
@@ -75,6 +77,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 | `scripts/swift_decider_plugin.py` | registers the datasets `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` for `swift` |
 | `scripts/train_swift_decision.sh`, `scripts/run_experiment.sh` | training launcher, and train + evaluate end to end |
 | `scripts/predict_swift_decision.py`, `scripts/eval_opendecisions.sh`, `scripts/od_breakdown.py` | OpenDecisions prediction, sharded evaluation and breakdown |
+| `scripts/refit_temperature.py` | refit a trained checkpoint's temperatures from its `decider_val` predictions, e.g. with RPS for score questions |
 | `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |
 | `docker/Dockerfile` | the image (verl + transformers 5.17 + `ms-swift/` + flash-linear-attention) |
 | `tests/` | unit tests |

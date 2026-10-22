@@ -40,3 +40,18 @@ It then runs ms-swift's `TransformersEngine`: the same template, head, trained b
 - **OpenDecisions is used for model selection only; never train on it or fit temperatures on it.**
 
 Earlier zero-shot reference points (other prompts and predictors, since removed from the repository): Qwen3.5-9B with Quyet's State / Question / Options prompt scored 60.6 and with SemIf's prompt 59.1 (T = 1); Quyet-1.0-Large with its own prompt and temperatures scored 81.3. Jeff-1.0-Large reports 85.1 on the OpenDecisions leaderboard.
+
+## Refitting temperatures after training
+
+OpenDecisions scores a score question by its expected level E = Σ ℓ · p(ℓ). A temperature that spreads probability over neighbouring levels pulls E toward the middle of the scale, which costs competence even when the most likely level is right. The default Brier fit can do that: for Exp4 it chose T = 1.22 for score. To refit a checkpoint with another objective, predict `decider_val` and run `scripts/refit_temperature.py`:
+
+```bash
+docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strands-decider:latest \
+  swift infer --model $MODEL --model_type generic_decision --adapters $CK ${TEMPLATE:+--template $TEMPLATE} \
+    --external_plugins scripts/swift_decider_plugin.py --val_dataset decider_val --metric acc \
+    --max_batch_size 8 --result_path $CK/val_predictions.jsonl
+docker run --rm -v $MOUNT:$MOUNT -w $REPO strands-decider:latest \
+  python scripts/refit_temperature.py --predictions $CK/val_predictions.jsonl --checkpoint $CK --score-loss rps --out $CK-rps
+```
+
+It prints accuracy, ECE, Brier, NLL, score nRPS and the expected-level error, for the served temperatures and for the refit (2-fold cross-validated). `$CK-rps` is the checkpoint with the new `scoring_head.json`; pass it as `--adapters` to evaluate. decider's held-out tasks have no score questions, so the score temperature can only be judged on `decider_val`, out of fold.
