@@ -183,7 +183,7 @@ These are decider's `teacher_data/` (custom questions, routing, shell commands, 
 
 </details>
 
-Conversion rules (`decision_model/swift_records.py`):
+Conversion rules (`decision_records/swift_records.py`):
 - **Kinds:** a no/yes or false/true pair becomes `noul`, reordered false first. Ascending `i: …` levels (decider's scale form) become `score`. Everything else is `choice`.
 - **Choice options:** shuffled once per question. Lists over 26 are subsampled, always keeping the gold option and any abstain option.
 - **Dropped:** questions without a gold answer, and scales over 26 levels.

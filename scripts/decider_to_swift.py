@@ -1,4 +1,4 @@
-"""Convert decider's training mixture into ms-swift decision records (decision_model/swift_records.py).
+"""Convert decider's training mixture into ms-swift decision records (decision_records/swift_records.py).
 
     python scripts/decider_to_swift.py --mixture data/decider/mixture_full.pkl --out data/decider/swift
 
@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "decider"))
 
-from decision_model.swift_records import MAX_OPTIONS, decider_example_to_record  # noqa: E402
+from decision_records.swift_records import MAX_OPTIONS, decider_example_to_record  # noqa: E402
 
 
 def write(records, path, stats, name):

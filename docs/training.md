@@ -15,18 +15,10 @@ decider mixture ──► data/decider/swift/*.jsonl ──► swift sft (8 GPUs
 
 ### Code
 
-**ms-swift is vendored in `ms-swift/`.** It holds upstream modelscope/ms-swift at commit `5c7f3ae` with our changes already applied, so it needs no clone or patching. `patches/ms-swift-letter-readout.patch` records those changes against upstream, for review or for moving to a newer upstream:
+Both dependencies are vendored, so nothing needs to be cloned or patched:
 
-```bash
-git clone https://github.com/modelscope/ms-swift.git /tmp/ms-swift-new && cd /tmp/ms-swift-new && git apply $REPO/patches/ms-swift-letter-readout.patch
-```
-
-decider is not vendored: it holds the data builders and its Jev mapping.
-
-```bash
-cd $REPO
-[ -d decider ] || git clone https://github.com/Mapika/decider.git decider    # this project used decider-ai 1.10.0
-```
+- **`ms-swift/`** is upstream [modelscope/ms-swift](https://github.com/modelscope/ms-swift) at commit `5c7f3ae` with our decision-model changes applied ([model.md](model.md#what-was-changed-in-ms-swift)).
+- **`decider/`** is [Mapika/decider](https://github.com/Mapika/decider) 1.10.0 (Apache-2.0), without its `media/` GIFs. It provides the data builders, the teacher data and the Jev mapping used by `decision_records/`.
 
 ### Docker image (recommended)
 

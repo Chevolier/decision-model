@@ -4,7 +4,7 @@
         --data data/OpenDecisions/opendecisions.jsonl --out predictions.jsonl
     python scripts/predict_swift_decision.py --model /path/to/Qwen3.5-9B --data ... --out ...     # zero-shot
 
-Each item becomes a decision record with decider's Jev mapping (decision_model/swift_records.py: choice options
+Each item becomes a decision record with decider's Jev mapping (decision_records/swift_records.py: choice options
 "name: description", noul "no: ..." / "yes: ...", score "i: description"), goes through ms-swift's
 GenericDecisionPreprocessor and TransformersEngine (the same template and head as training: options lettered A..Z,
 the letter logits read at "[decision]:", the trained bias and the fitted per-kind temperatures from
@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "decider"))
 
-from decision_model.swift_records import jev_item_to_record  # noqa: E402
+from decision_records.swift_records import jev_item_to_record  # noqa: E402
 
 
 def to_prediction(item_id: str, kind: str, keys: list[str], probs: list[float]) -> dict:

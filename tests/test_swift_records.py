@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decider"))
 
-from decision_model.swift_records import (  # noqa: E402
+from decision_records.swift_records import (  # noqa: E402
     convert_question, decider_example_to_record, infer_kind, jev_item_to_record)
 
 

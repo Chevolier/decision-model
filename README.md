@@ -42,8 +42,7 @@ For reference: Jeff-1.0-Large (Gemma 4 31B) scores 85.1 and Jev 1.13 scores 80.1
 docker build -f docker/Dockerfile -t strands-decider:latest ms-swift
 #    or: pip install "transformers==5.17.0" -e ./ms-swift datasets peft accelerate
 
-# 2. data: decider's mixture -> ms-swift decision records (CPU, about 20 min)
-git clone https://github.com/Mapika/decider.git decider
+# 2. data: decider's mixture (built with the vendored decider/) -> ms-swift decision records (CPU, about 20 min)
 scripts/build_decider_data.sh data/decider
 python scripts/decider_to_swift.py --mixture data/decider/mixture_full.pkl --out data/decider/swift
 
@@ -70,16 +69,17 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 
 | Path | Content |
 |---|---|
-| `ms-swift/` | Vendored ms-swift (upstream commit `5c7f3ae`, Apache-2.0) with our decision-model changes. The diff against upstream is in `patches/ms-swift-letter-readout.patch` |
+| `ms-swift/` | Vendored ms-swift (upstream commit `5c7f3ae`, Apache-2.0) with our decision-model changes ([docs/model.md](docs/model.md#what-was-changed-in-ms-swift)) |
+| `decider/` | Vendored [decider](https://github.com/Mapika/decider) 1.10.0 (Apache-2.0): data builders, teacher data and the Jev mapping |
 | `scripts/build_decider_data.sh`, `scripts/decider_to_swift.py` | build decider's mixture and convert it into ms-swift decision records |
 | `scripts/swift_decider_plugin.py` | registers the datasets `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` for `swift` |
 | `scripts/train_swift_decision.sh`, `scripts/run_experiment.sh` | training launcher, and train + evaluate end to end |
 | `scripts/predict_swift_decision.py`, `scripts/eval_opendecisions.sh`, `scripts/od_breakdown.py` | OpenDecisions prediction, sharded evaluation and breakdown |
-| `decision_model/swift_records.py` | conversion of decider examples and OpenDecisions items into decision records |
+| `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |
 | `docker/Dockerfile` | the image (verl + transformers 5.17 + `ms-swift/` + flash-linear-attention) |
 | `tests/` | unit tests |
 | `docs/` | detailed documentation (below) |
-| `decider/`, `data/`, `output/`, `outputs/` | not in git: a clone of decider (for its data builders), data, runs and evaluation results |
+| `data/`, `output/`, `outputs/` | not in git: data, training runs and evaluation results |
 
 ## Documentation
 

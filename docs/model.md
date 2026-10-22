@@ -44,7 +44,7 @@ On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time w
 
 ## What was changed in ms-swift
 
-The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below (6 files, +82/−17 lines, also recorded in **`patches/ms-swift-letter-readout.patch`**). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
+The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below (6 files, +82/−17 lines). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
 
 | File | Change |
 |---|---|
@@ -60,7 +60,7 @@ Everything else lives in this repository, outside ms-swift:
 | File | Role |
 |---|---|
 | `scripts/build_decider_data.sh` | builds decider's mixture (download and convert its ~95 public datasets) |
-| `scripts/decider_to_swift.py`, `decision_model/swift_records.py` | convert it into ms-swift decision records |
+| `scripts/decider_to_swift.py`, `decision_records/swift_records.py` | convert it into ms-swift decision records |
 | `scripts/swift_decider_plugin.py` | `--external_plugins` file that registers `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` |
 | `scripts/train_swift_decision.sh` | launches `swift sft` on every GPU, inside the image |
 | `scripts/predict_swift_decision.py` | OpenDecisions predictions through ms-swift's own inference engine |
