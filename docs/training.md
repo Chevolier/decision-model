@@ -91,7 +91,7 @@ temperature_calibration: base (pre-training) vs tuned (out-of-fold): accuracy a 
 | Qwen3.5-9B | 12 × 2 | 1 h 23 min | about 166 GB |
 | Gemma-4-31B-it | 4 × 6 | 3 h 10 min | 165 GiB |
 
-Memory is dominated by ms-swift's generic head, which keeps full-vocabulary logits (248k columns for Qwen3.5, 262k for Gemma 4) and every layer's hidden states for each row, rather than by the weights (4–62 GB). On 80 GB GPUs use a smaller `PER_DEVICE` (e.g. 3 for the 9B); the launcher recomputes the accumulation to keep 192 questions per step.
+These runs predate the last-token readout ([model.md](model.md#what-was-changed-in-ms-swift)). Their memory was dominated by full-vocabulary logits at every position (248k columns for Qwen3.5, 262k for Gemma 4) and every layer's hidden states, not by the weights (4–62 GB). The head now computes logits only at the readout positions, so larger `PER_DEVICE` values should fit; they have not been re-measured yet. On smaller GPUs lower `PER_DEVICE`; the launcher recomputes the accumulation to keep 192 questions per step.
 
 ### CPU smoke test
 
@@ -134,4 +134,3 @@ Gemma 4 loads with its vision tower, so restrict LoRA to the language model with
 - **26 options at most** for every kind (A–Z). Wider label sets are subsampled in the training data, and requests with more than 26 options are refused at inference.
 - **The prompt template is part of the model.** A model trained with `generic_decision` (bare) or `generic_decision_chat` must be evaluated with the same template (`--template`); see [model.md](model.md#prompt-templates).
 - **Hard labels.** decider's labels are one-hot, except where its teachers wrote soft labels. To add soft targets (the four annotator-vote sets, teacher distillation), give a question `"gold"` as a full distribution over its options. `distill_rps` already treats targets as distributions.
-- **Memory.** The full-vocabulary logits in ms-swift's generic head are the main cost (see *Memory and time* above). Computing the LM head only at the last position would save most of it, but that is a change to ms-swift we haven't made.

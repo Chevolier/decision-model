@@ -147,6 +147,10 @@ class ScoringHead(nn.Module):
     # Set by subclasses that read lm_head logits (JEV verbalizer columns). When False the loader
     # skips passing lm_logits, so a Clef/OmniJev forward never pays for the full-seq vocab projection.
     needs_lm_logits: bool = False
+    # Set by subclasses that read lm_logits only at the last prompt token (JEV). The loader then asks the base
+    # model for those positions only (`logits_to_keep`) and passes `[total_q, vocab]` logits with
+    # `meta['lm_logits_at_readout'] = True`, instead of `[batch, seq_len, vocab]` logits plus every layer's states.
+    reads_last_token: bool = False
     keep_fp32: bool = False
 
     def set_output_embeddings(self, output_embeddings: nn.Module) -> None:
@@ -320,6 +324,7 @@ class ScoringHead(nn.Module):
 class JevVerbalizerHead(ScoringHead):
 
     needs_lm_logits = True
+    reads_last_token = True
     keep_fp32 = True
 
     DEFAULT_RANGES = {'noul': (0, 2), 'choice': (8, 24), 'score': (2, 8)}
@@ -367,8 +372,11 @@ class JevVerbalizerHead(ScoringHead):
                 kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t)
 
-        rows, cols = self._readout_positions(record_index, meta, lm_logits.shape[1], device)
-        read_logits = lm_logits[rows, cols, :].float()  # [total_q, vocab]
+        if meta.get('lm_logits_at_readout'):
+            read_logits = lm_logits.float()  # already [total_q, vocab], computed at the readout positions only
+        else:
+            rows, cols = self._readout_positions(record_index, meta, lm_logits.shape[1], device)
+            read_logits = lm_logits[rows, cols, :].float()  # [total_q, vocab]
         log_probs = torch.log_softmax(read_logits, dim=-1)  # log P(token), matching vLLM's logprob
 
         verbalizer_ids = self.verbalizer_ids.to(device)

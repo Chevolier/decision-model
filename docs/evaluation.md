@@ -14,7 +14,7 @@ docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strand
     --max_batch_size 4 --result_path $CK/heldout_predictions.jsonl
 ```
 
-Keep `--max_batch_size` small (4): ms-swift's head builds full-vocabulary logits for every position, and a batch of 32 with one long prompt needed 111 GiB. Each result line has the per-option probabilities (`response: [{"index", "probs"}]`), and the log prints `{'acc': ...}`. For accuracy at the start, run the same command without `--adapters`.
+`--max_batch_size 4` dates from before the last-token readout, when the head built full-vocabulary logits at every position and a batch of 32 ran out of memory. With logits only at the readout positions, the Qwen3.5-9B held-out run at `--max_batch_size 32` peaks at 110 GiB and takes 210 s on one B200, with the same accuracy (0.839). Larger models are not re-measured yet. Each result line has the per-option probabilities (`response: [{"index", "probs"}]`), and the log prints `{'acc': ...}`. For accuracy at the start, run the same command without `--adapters`.
 
 ## OpenDecisions (the selection metric)
 

@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import torch
 from contextlib import contextmanager
 from functools import wraps
 from transformers import PretrainedConfig, PreTrainedModel
@@ -56,12 +57,34 @@ class ScoringModelLoader(ModelLoader):
     def _scoring_head_forward(self, *args, head: ScoringHead, origin_forward, **kwargs):
         meta = kwargs.pop('decision_meta', None)
         kwargs.pop('labels', None)
-        kwargs['output_hidden_states'] = True
         kwargs['return_dict'] = True
+        if head.reads_last_token and meta is not None:
+            return ScoringModelLoader._last_token_forward(head, origin_forward, meta, args, kwargs)
+        kwargs['output_hidden_states'] = True
         output = origin_forward(*args, **kwargs)
         hidden_states = output.hidden_states[-1]
         lm_logits = output.logits if head.needs_lm_logits else None
         return head(hidden_states, lm_logits, meta)
+
+    @staticmethod
+    def _last_token_forward(head: ScoringHead, origin_forward, meta, args, kwargs):
+        """lm_head only at each question's readout position, via the base model's `logits_to_keep`.
+
+        The base model still applies its own post-processing (e.g. Gemma's final logit softcapping), so the
+        logits equal the full-sequence ones at those positions. No hidden states are requested.
+        """
+        ref = kwargs.get('input_ids', args[0] if args else None)
+        if ref is None:
+            ref = kwargs['inputs_embeds']
+        rows, cols = JevVerbalizerHead._readout_positions(meta['record_index'], meta, ref.shape[1], ref.device)
+        keep, inverse = torch.unique(cols, return_inverse=True)  # distinct positions; right padding gives <= batch
+        kwargs['logits_to_keep'] = keep
+        logits = origin_forward(*args, **kwargs).logits
+        if logits.shape[1] == keep.numel():
+            read_logits = logits[rows, inverse]  # [total_q, vocab]
+        else:  # the model ignored logits_to_keep and returned every position
+            read_logits = logits[rows, cols]
+        return head(None, read_logits, {**meta, 'lm_logits_at_readout': True})
 
     @staticmethod
     def _match_head_dtype_device(model: PreTrainedModel, head: ScoringHead) -> ScoringHead:

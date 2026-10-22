@@ -44,7 +44,7 @@ On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time w
 
 ## What was changed in ms-swift
 
-The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below (6 files, +82/−17 lines). It affects only `generic_decision`; the JEV, Clef and OmniJev models are unchanged.
+The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below. They affect only `generic_decision`, except the last-token readout, which every letter-head (JEV) model uses and which gives the same outputs. Clef and OmniJev are unchanged.
 
 | File | Change |
 |---|---|
@@ -52,6 +52,7 @@ The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below (6 
 | `swift/template/templates/decision.py` | `GenericDecisionTemplate` letters the options of every kind, not only choice |
 | `swift/dataset/preprocessor/decision.py` | `GenericDecisionPreprocessor` keeps a record's own noul and score option texts. The canonical `false/true` and `0..5` are only the defaults when a record has none |
 | `swift/model/models/decision.py` | `GenericDecisionLoader` always loads the tokenizer. Qwen3.5 checkpoints ship a multimodal processor, which `get_template` cannot use |
+| `swift/model/models/decision.py`, `swift/model/decision_head.py` | **Last-token readout.** `JevVerbalizerHead` sets `reads_last_token`, and `ScoringModelLoader._last_token_forward` passes each question's readout position to the base model as `logits_to_keep`. `lm_head` (plus Gemma's final logit softcapping) then runs only there, giving `[questions, vocab]` instead of `[batch, seq_len, vocab]` logits, and no hidden states are kept. The probabilities are unchanged: `tests/test_last_token_readout.py`, and bit-identical OpenDecisions predictions for the trained Qwen3.5-2B and Gemma-4-31B (chat) checkpoints |
 | `docs/source_en/BestPractices/Decision.md` | describes the letter readout |
 | `swift/template/templates/decision.py`, `swift/template/constant.py` | a second template, `generic_decision_chat` (see *Prompt templates* above) |
 
