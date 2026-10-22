@@ -41,5 +41,3 @@ venv/
 .DS_Store
 
 
-# decider is a local copy of github.com/Mapika/decider (see docs/data.md)
-/decider/
