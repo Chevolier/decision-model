@@ -43,7 +43,7 @@ Earlier zero-shot reference points (other prompts and predictors, since removed 
 
 ## Refitting temperatures after training
 
-OpenDecisions scores a score question by its expected level E = Σ ℓ · p(ℓ). A temperature that spreads probability over neighbouring levels pulls E toward the middle of the scale, which costs competence even when the most likely level is right. The default Brier fit can do that: for Exp4 it chose T = 1.22 for score. To refit a checkpoint with another objective, predict `decider_val` and run `scripts/refit_temperature.py`:
+OpenDecisions scores a score question by its expected level E = Σ ℓ · p(ℓ). A temperature that spreads probability over neighbouring levels pulls E toward the middle of the scale, which costs competence even when the most likely level is right. The Brier fit, the default before RPS, did that: for Exp4 it chose T = 1.22 for score. Training now fits the score temperature by RPS. To refit a checkpoint trained before that change, predict `decider_val` and run `scripts/refit_temperature.py`:
 
 ```bash
 docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strands-decider:latest \
@@ -55,3 +55,13 @@ docker run --rm -v $MOUNT:$MOUNT -w $REPO strands-decider:latest \
 ```
 
 It prints accuracy, ECE, Brier, NLL, score nRPS and the expected-level error, for the served temperatures and for the refit (2-fold cross-validated). `$CK-rps` is the checkpoint with the new `scoring_head.json`; pass it as `--adapters` to evaluate. decider's held-out tasks have no score questions, so the score temperature can only be judged on `decider_val`, out of fold.
+
+Refit results (score temperature fitted by RPS on `decider_val`; OpenDecisions evaluated once):
+
+| Checkpoint | score T, Brier → RPS | decider_val score E-nMAE (out of fold) | OpenDecisions Capability | Intelligence | score competence / calibration |
+|---|---|---|---|---|---|
+| Exp4 Gemma-4-31B-it, chat | 1.224 → 1.075 | 0.1824 → 0.1785 | 81.2 → **82.1** | 73.0 → 73.7 | 57.3 / 85.4 → 59.5 / 88.4 |
+| Exp1 Qwen3.5-9B, bare | 1.266 → 1.161 | 0.1869 → 0.1845 | 67.7 → 67.9 | 53.2 → 53.5 | 37.6 / 87.8 → 38.4 / 88.7 |
+| Exp5 Qwen3.5-9B, chat | 1.110 → 1.001 | 0.1908 → 0.1882 | 67.0 → 67.2 | 54.4 → 54.7 | 40.5 / 89.7 → 41.4 / 90.1 |
+
+Choice and yes/no are unchanged. The OpenDecisions numbers come from the saved predictions rescaled by the new temperatures (p ∝ p_old^(T_old / T_new)), which is exact up to float rounding.

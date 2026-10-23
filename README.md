@@ -32,8 +32,10 @@ All runs: decider data (192,680 question rows), LoRA r32, 192 questions × 400 s
 | Qwen3.5-9B, bare template | 60.3 → **67.7** | 53.2 / 82.2 | 0.839 |
 | Gemma-4-31B-it, bare template | 32.5 → **74.8** | 62.9 / 86.7 | 0.804 |
 | Gemma-4-31B-it, `generic_decision_chat`, lr 2e-5 | 72.7 → **81.2** | 73.0 / 89.4 | **0.849** |
-| Qwen3.5-9B, `generic_decision_chat` (Exp5) | running | | |
-| Gemma-4-31B-it, `generic_decision_chat`, lr 2e-5, 800 steps (Exp6) | queued | | |
+| Qwen3.5-9B, `generic_decision_chat` | 59.8 → **67.0** | 54.4 / 79.6 | 0.833 |
+| Gemma-4-31B-it, `generic_decision_chat`, lr 2e-5, 800 steps | paused at step 100 (spot instance reclaimed) | | |
+
+With the score temperature refitted by RPS (now the training default; [docs/evaluation.md](docs/evaluation.md#refitting-temperatures-after-training)), trained Capability is 82.1 for Exp4 (Gemma chat), 67.9 for the 9B bare and 67.2 for the 9B chat.
 
 For reference: Jeff-1.0-Large (Gemma 4 31B) scores 85.1 and Jev 1.13 scores 80.1 (OpenDecisions leaderboard, 2026-10-15).
 

@@ -128,9 +128,9 @@ class TemperatureCalibrationCallback(TrainerCallback):
             logger.warning(f'temperature_calibration: unknown SWIFT_CALIBRATION_LOSS='
                            f'{self.loss_name!r}, falling back to "brier".')
             self.loss_name = 'brier'
-        # The score kind's relative temperature can use its own objective: `rps` fits it by the ordinal ranked
-        # probability score instead of the shared loss. Default: the shared loss.
-        self.score_loss_name = os.environ.get('SWIFT_CALIBRATION_SCORE_LOSS', self.loss_name).lower().strip()
+        # The score kind's relative temperature has its own objective. Default `rps`: the ordinal ranked probability
+        # score, which a Brier fit ignores (it softened score distributions and cost OpenDecisions score competence).
+        self.score_loss_name = os.environ.get('SWIFT_CALIBRATION_SCORE_LOSS', 'rps').lower().strip()
         if self.score_loss_name not in ('brier', 'nll', 'rps'):
             logger.warning(f'temperature_calibration: unknown SWIFT_CALIBRATION_SCORE_LOSS='
                            f'{self.score_loss_name!r}, falling back to {self.loss_name!r}.')

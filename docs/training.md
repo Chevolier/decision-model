@@ -62,7 +62,7 @@ The launcher runs `swift sft` in `strands-decider:latest`. ms-swift starts `torc
 | Length | `--max_length 8192 --truncation_strategy delete` |
 | Precision | bf16 weights, gradient checkpointing |
 | Evaluation and saving | validation every 100 steps; checkpoints every 100 steps (`--save_total_limit 5`) |
-| Temperatures | ms-swift's `temperature_calibration` callback fits a global and a per-kind temperature on `decider_val` after training (Brier objective, 2-fold cross-validated report) and writes them to `scoring_head.json`. `SWIFT_CALIBRATION_SCORE_LOSS=rps` fits the score kind's temperature by the ranked probability score instead; `scripts/refit_temperature.py` refits a finished checkpoint the same way |
+| Temperatures | ms-swift's `temperature_calibration` callback fits a global and a per-kind temperature on `decider_val` after training (2-fold cross-validated report) and writes them to `scoring_head.json`. The global, choice and yes/no temperatures minimise the Brier score; the score temperature minimises the ranked probability score (`SWIFT_CALIBRATION_SCORE_LOSS=rps`, the default; Exp1–Exp5 were trained before this default and refitted with `scripts/refit_temperature.py`) |
 
 **Weights & Biases.** The launcher adds `--report_to wandb` when W&B credentials exist (`WANDB_API_KEY`, or an `api.wandb.ai` entry in `~/.netrc`, which is mounted read-only into the container). It logs to project `decider` (`WANDB_PROJECT`), run name = the output folder (`WANDB_NAME`), and the key's default entity unless `WANDB_ENTITY` is set. `WANDB=0` turns it off.
 
