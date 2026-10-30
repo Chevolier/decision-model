@@ -9,3 +9,6 @@ COPY . /opt/ms-swift
 RUN pip install --no-cache-dir -e /opt/ms-swift \
  && pip install --no-cache-dir "transformers==5.17.0" "qwen_vl_utils>=0.0.14" flash-linear-attention \
  && python -c "import swift, transformers; print('ms-swift', swift.__version__, 'transformers', transformers.__version__)"
+# On Hopper GPUs (H100, H200) flash-linear-attention refuses the Gated DeltaNet backward with Triton < 3.7.1, and
+# torch 2.10 pins Triton 3.6; with tilelang installed it runs that kernel through tilelang instead.
+RUN pip install --no-cache-dir tilelang
