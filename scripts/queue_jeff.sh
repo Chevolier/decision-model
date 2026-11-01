@@ -20,7 +20,7 @@ GEMMA_REGEX='^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp
 say() { echo "QUEUE $(date -u +%FT%TZ) $*"; }
 
 latest_checkpoint() {   # the highest-step checkpoint of a run, over every v*-* folder (resumes write new ones)
-    ls -d output/"$1"/v*-*/checkpoint-* 2>/dev/null | awk -F'checkpoint-' '{print $NF" "$0}' | sort -n | tail -1 | cut -d' ' -f2-
+    ls -d checkpoints/"$1"/v*-*/checkpoint-* 2>/dev/null | awk -F'checkpoint-' '{print $NF" "$0}' | sort -n | tail -1 | cut -d' ' -f2-
 }
 missing_evals() { local s out=""; for s in 400 800; do [[ -f outputs/jeff_eval/$1/checkpoint-$s/report.json ]] || out+="$s "; done; echo "$out"; }
 
@@ -28,13 +28,13 @@ experiment() {   # $1 name, $2 model dir, $3 PER_DEVICE, $4 evaluation batch, re
     local name=$1 model=$2 pd=$3 eval_batch=$4; shift 4
     local attempt ck final
     for ((attempt = 1; attempt <= ATTEMPTS; attempt++)); do
-        final=$(ls -d output/"$name"/v*-*/checkpoint-800 2>/dev/null | tail -1)
+        final=$(ls -d checkpoints/"$name"/v*-*/checkpoint-800 2>/dev/null | tail -1)
         if [[ -z "$final" ]]; then
             ck=$(latest_checkpoint "$name")
             say "$name: train, attempt $attempt, PER_DEVICE=$pd${ck:+, resume from $ck}"
             PER_DEVICE=$pd RESUME=$ck EVAL_STEPS=" " scripts/run_jeff_experiment.sh "$model" "$name" "$@" \
                 >> "$LOGS/queue_${name}_train.log" 2>&1
-            final=$(ls -d output/"$name"/v*-*/checkpoint-800 2>/dev/null | tail -1)
+            final=$(ls -d checkpoints/"$name"/v*-*/checkpoint-800 2>/dev/null | tail -1)
             [[ -n "$final" ]] || { say "$name: training failed (exit $?), see $LOGS/queue_${name}_train.log"; continue; }
             say "$name: training done, $final"
         fi
@@ -50,7 +50,7 @@ experiment() {   # $1 name, $2 model dir, $3 PER_DEVICE, $4 evaluation batch, re
 }
 
 pipeline_test() {   # 5 training steps, then the whole evaluation path on small subsets, W&B off
-    local name=pipeline_test out=output/pipeline_test ck
+    local name=pipeline_test out=checkpoints/pipeline_test ck
     rm -rf "$out" outputs/jeff_eval/pipeline_test 2>/dev/null
     WANDB=0 PER_DEVICE=4 DECIDER_SWIFT_DATA=$REPO/data/probe_rand/jeff scripts/train_swift_decision.sh "$E/Models/Qwen3.5-9B" "$out" \
         --template generic_decision_chat --max_steps 5 --warmup_steps 1 \
@@ -91,8 +91,8 @@ if [[ -z "$GPD" ]]; then
         > "$LOGS/queue_gemma_smoke.log" 2>&1
     SPEED_STEPS=30 scripts/smoke_batch_size.sh gemma31b_gbl "$E/Models/gemma-4-31B-it" "${GEMMA_GBL_CANDIDATES:-6 4}" "${G[@]}" \
         --group_by_length true >> "$LOGS/queue_gemma_smoke.log" 2>&1
-    read -r GPD GGBL <<< "$(fastest output/smoke/gemma31b/summary.txt output/smoke/gemma31b_gbl/summary.txt)"
-    say "gemma smoke: plain $(tr '\n' ' ' < output/smoke/gemma31b/summary.txt) | grouped $(tr '\n' ' ' < output/smoke/gemma31b_gbl/summary.txt)"
+    read -r GPD GGBL <<< "$(fastest checkpoints/smoke/gemma31b/summary.txt checkpoints/smoke/gemma31b_gbl/summary.txt)"
+    say "gemma smoke: plain $(tr '\n' ' ' < checkpoints/smoke/gemma31b/summary.txt) | grouped $(tr '\n' ' ' < checkpoints/smoke/gemma31b_gbl/summary.txt)"
     [[ -n "$GPD" ]] || { GPD=2; GGBL=0; say "gemma smoke chose nothing; falling back to PER_DEVICE=2"; }
     say "gemma: PER_DEVICE=$GPD group_by_length=$GGBL"
 fi

@@ -104,6 +104,13 @@ def maybe_load_trained_scoring_head(model: nn.Module, adapter_dir: Optional[str]
     head = get_scoring_head(model)
     if head is None:
         return False
+    meta_file = os.path.join(adapter_dir, ScoringHead.HEAD_META_NAME)
+    if os.path.exists(meta_file) and isinstance(head, (JevVerbalizerHead, _HiddenReadoutHead)):
+        with open(meta_file, 'r', encoding='utf-8') as f:
+            saved = json.load(f).get('head_type', 'letter')
+        if saved != (head.head_type or 'letter'):
+            raise ValueError(f'{adapter_dir} holds a {saved!r} decision head, but this model built a '
+                             f'{head.head_type or "letter"!r} one: set {DECISION_HEAD_ENV}={saved}.')
     loaded = head.load_pretrained(adapter_dir)
     if loaded:
         from swift.utils import get_logger
@@ -151,7 +158,10 @@ class ScoringHead(nn.Module):
     # model for those positions only (`logits_to_keep`) and passes `[total_q, vocab]` logits with
     # `meta['lm_logits_at_readout'] = True`, instead of `[batch, seq_len, vocab]` logits plus every layer's states.
     reads_last_token: bool = False
+    # Set by subclasses that read the final hidden states at a few positions (`_HiddenReadoutHead`).
+    reads_hidden_positions: bool = False
     keep_fp32: bool = False
+    head_type: str = ''
 
     def set_output_embeddings(self, output_embeddings: nn.Module) -> None:
         self._output_embeddings = output_embeddings
@@ -326,6 +336,7 @@ class JevVerbalizerHead(ScoringHead):
     needs_lm_logits = True
     reads_last_token = True
     keep_fp32 = True
+    head_type = 'letter'
 
     DEFAULT_RANGES = {'noul': (0, 2), 'choice': (8, 24), 'score': (2, 8)}
     DEFAULT_TEMPERATURES = {'noul': 1.0, 'choice': 1.0, 'score': 1.0}
@@ -422,8 +433,17 @@ class JevVerbalizerHead(ScoringHead):
         cols_t = torch.as_tensor(cols, dtype=torch.long, device=device)
         return rows, cols_t
 
+    def without_bias(self) -> 'JevVerbalizerHead':
+        """The ablation `letter_nobias`: the letter biases become a zero buffer, never trained."""
+        zeros = torch.zeros_like(self.bias.data)
+        del self.bias
+        self.register_buffer('bias', zeros)
+        self.head_type = 'letter_nobias'
+        return self
+
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
+            **({'head_type': self.head_type} if self.head_type != 'letter' else {}),
             'bias': self.bias.detach().float().tolist(),
             'verbalizer_ids': self.verbalizer_ids.tolist(),
             'ranges': {
@@ -527,6 +547,169 @@ class JevVerbalizerHead(ScoringHead):
         }
         temperatures = dict(cls.DEFAULT_TEMPERATURES)
         return cls(bias, verbalizer_ids, ranges, temperatures, head_temperature=1.0)
+
+
+# `generic_decision` head architectures, chosen with SWIFT_DECISION_HEAD (default `letter`; `letter_nobias`: the letter
+# head with its letter biases fixed at zero) for training and inference alike; the trained head records its own in scoring_head.json (`head_type`), and loading it under another fails.
+DECISION_HEAD_ENV = 'SWIFT_DECISION_HEAD'
+
+
+def decision_head_type() -> str:
+    head_type = os.environ.get(DECISION_HEAD_ENV, 'letter').strip().lower() or 'letter'
+    if head_type not in ('letter', 'letter_nobias', 'jeff', 'pointer'):
+        raise ValueError(f'{DECISION_HEAD_ENV} must be letter, letter_nobias, jeff or pointer, got {head_type!r}.')
+    return head_type
+
+
+class _HiddenReadoutHead(ScoringHead):
+    """Base of the heads that read the final hidden states (the input of lm_head) at a few positions.
+
+    The loader (`ScoringModelLoader._positions_forward`) runs the base model with `logits_to_keep` set to those
+    positions, captures lm_head's input there, and calls `forward(None, None, meta)` with
+    `meta['readout_hidden']` [total_q, d] and `meta['readout_logits']` [total_q, vocab] at each question's last prompt
+    token, plus `meta['option_hidden']` (one [n_options, d] tensor per question) when `reads_option_positions`.
+    Temperatures are those of `JevVerbalizerHead`: z / (head_temperature * temperatures[kind]).
+    """
+
+    reads_hidden_positions = True
+    reads_option_positions = False
+    keep_fp32 = True
+    head_type = ''
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer('head_temperature', torch.as_tensor(1.0, dtype=torch.float32), persistent=False)
+        self.register_buffer('temperatures', torch.ones(len(KIND_NAMES), dtype=torch.float32), persistent=False)
+
+    def _option_logits(self, meta: Dict[str, Any]) -> List[torch.Tensor]:
+        raise NotImplementedError
+
+    def forward(self, hidden_states, lm_logits, meta: Dict[str, Any]) -> ScoringOutput:
+        kinds = [int(k) for k in meta['kinds']]
+        n_options = [int(n) for n in meta['n_options']]
+        counts = meta.get('counts')
+        counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long) if counts else None
+        device = meta['readout_hidden'].device
+        max_opt = int(meta.get('max_opt') or max(n_options, default=0))
+        if not n_options:
+            return ScoringOutput(
+                logits=torch.zeros((0, max_opt), device=device),
+                option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
+                counts=counts_t)
+        temps = self.temperatures.to(device) * self.head_temperature.to(device)
+        per_question = [z / temps[k] for z, k in zip(self._option_logits(meta), kinds)]
+        logits, option_mask = pad_option_logits(per_question, width=max_opt)
+        return ScoringOutput(
+            logits=logits,
+            option_mask=option_mask,
+            kinds=torch.as_tensor(kinds, dtype=torch.long, device=device),
+            counts=counts_t)
+
+    def extra_state_for_save(self) -> Dict[str, Any]:
+        return {
+            'head_type': self.head_type,
+            'head_temperature': float(self.head_temperature),
+            'temperatures': {KIND_NAMES[k]: float(self.temperatures[k])
+                             for k in range(len(KIND_NAMES))},
+        }
+
+    def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
+        JevVerbalizerHead._apply_calibration_meta(self, meta)
+
+
+class JeffResidualHead(_HiddenReadoutHead):
+    """Jeff's decision head (github.com/j-geuter/jeff-serve, src/jeff/head.py): the model's own letter readout plus a
+    learned linear correction of the standardized hidden state, one slot per letter shared by every question type:
+
+        z = W0 h + A (h - mu) / sigma + b
+
+    h is the final hidden state at the last prompt token and W0 h are the letter logits there (after the LM's own
+    final-logit soft-capping, as Jeff's c * tanh(W0 h / c)). A and b start at zero, so training starts exactly at the
+    letter readout. mu and sigma are computed once, on the first `stats_batches` training forwards of every rank
+    (all-reduced); the correction is off until then. Jeff has 16 slots (A-P); this has 26 (A-Z), like the letter head.
+    """
+
+    head_type = 'jeff'
+
+    def __init__(self, hidden_size: int, letter_ids: Sequence[int], stats_batches: int = 6):
+        super().__init__()
+        self.register_buffer('letter_ids', torch.as_tensor(list(letter_ids), dtype=torch.long), persistent=False)
+        self.delta = nn.Linear(hidden_size, len(letter_ids), bias=True)
+        nn.init.zeros_(self.delta.weight)
+        nn.init.zeros_(self.delta.bias)
+        self.register_buffer('mu', torch.zeros(hidden_size))
+        self.register_buffer('sigma', torch.ones(hidden_size))
+        self.register_buffer('stats_seen', torch.zeros((), dtype=torch.long))  # training forwards in the statistics
+        self.stats_batches = stats_batches
+        self._sums = None
+
+    def _update_stats(self, h: torch.Tensor) -> None:
+        h = h.detach().double()
+        sums = torch.cat([h.new_tensor([h.shape[0]]), h.sum(0), (h * h).sum(0)])
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            torch.distributed.all_reduce(sums)
+        self._sums = sums if self._sums is None else self._sums + sums
+        self.stats_seen += 1
+        if int(self.stats_seen) >= self.stats_batches:
+            n, d = self._sums[0], self.mu.numel()
+            mean = self._sums[1:1 + d] / n
+            var = (self._sums[1 + d:] / n - mean * mean).clamp_min(0)
+            self.mu.copy_(mean.float())
+            self.sigma.copy_(var.sqrt().float().clamp_min(1e-4))
+            self._sums = None
+
+    def _option_logits(self, meta: Dict[str, Any]) -> List[torch.Tensor]:
+        h = meta['readout_hidden'].float()
+        letters = meta['readout_logits'].float()[:, self.letter_ids.to(h.device)]  # [total_q, slots]
+        ready = int(self.stats_seen) >= self.stats_batches
+        if self.training and not ready:
+            self._update_stats(h)
+        z = letters + self.delta((h - self.mu) / self.sigma) if ready else letters
+        return [z[i, :int(n)] for i, n in enumerate(meta['n_options'])]
+
+    @classmethod
+    def from_tokenizer(cls, tokenizer, config=None) -> 'JeffResidualHead':
+        letter_ids = [JevVerbalizerHead._resolve_verbalizer_token_id(tokenizer, w) for w in string.ascii_uppercase]
+        return cls(_text_hidden_size(config), letter_ids)
+
+
+class PointerOptionHead(_HiddenReadoutHead):
+    """strands-decider's pointer head (src/strands_decider/modeling.py, `PointerHead`): option k's logit is a scaled
+    dot product between a query from the last prompt token and a key from the last token of option k's text, after a
+    shared LayerNorm. No LM-head letter prior and no per-slot parameter; randomly initialised, trained in fp32 (with
+    its own learning rate, SWIFT_HEAD_LR, 1e-3 in strands-decider).
+    """
+
+    head_type = 'pointer'
+    reads_option_positions = True
+
+    def __init__(self, hidden_size: int, dim: int = 256, dropout: float = 0.05):
+        super().__init__()
+        self.norm = nn.LayerNorm(hidden_size)
+        self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
+        self.q = nn.Linear(hidden_size, dim)
+        self.k = nn.Linear(hidden_size, dim)
+        self.scale = dim**-0.5
+
+    def _option_logits(self, meta: Dict[str, Any]) -> List[torch.Tensor]:
+        q = self.q(self.dropout(self.norm(meta['readout_hidden'].float())))  # [total_q, dim]
+        out = []
+        for i, options in enumerate(meta['option_hidden']):
+            k = self.k(self.dropout(self.norm(options.float())))  # [n, dim]
+            out.append((k @ q[i]) * self.scale)
+        return out
+
+    @classmethod
+    def from_tokenizer(cls, tokenizer, config=None) -> 'PointerOptionHead':
+        return cls(_text_hidden_size(config))
+
+
+def _text_hidden_size(config) -> int:
+    for cfg in (config, getattr(config, 'text_config', None)):
+        if cfg is not None and getattr(cfg, 'hidden_size', None):
+            return int(cfg.hidden_size)
+    raise ValueError('decision head: the model config has no hidden_size')
 
 
 class EvidenceRoutingLayer(nn.Module):

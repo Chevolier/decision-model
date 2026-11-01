@@ -42,6 +42,21 @@ Both use the same head and letter readout. The template must be the same for tra
 
 On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time with the bare template and 0.82 with the chat template.
 
+## Readout heads
+
+`generic_decision` builds one of four heads, chosen with `SWIFT_DECISION_HEAD` at training time. Evaluation reads the head type from the adapter's `scoring_head.json` (`head_type`; absent means `letter`), and loading an adapter under another head fails.
+
+| `SWIFT_DECISION_HEAD` | Head | Trainable parameters |
+|---|---|---|
+| `letter` (default) | the letter readout above: (log P(letter) + b_kind,slot) / T_kind | 54 biases |
+| `letter_nobias` | the same, with the biases fixed at zero (an ablation) | none |
+| `jeff` | Jeff's residual head ([jeff-serve](https://github.com/j-geuter/jeff-serve) `src/jeff/head.py`): z = letter logits + A·(h − μ)/σ + b. h is the final hidden state at the last prompt token; A (26 × d) and b start at zero, so training starts exactly at the letter readout. μ and σ are computed once on the first 6 training forwards of every rank (all-reduced), and the correction is off until then. One slot per letter, shared by every question type | 26·(d + 1) |
+| `pointer` | strands-decider's pointer head (`PointerHead`): a LayerNorm, then a scaled dot product between a 256-d query from the last prompt token and a 256-d key from each option's last token. In `generic_decision_chat` that token holds the closing brace of the option's JSON entry. Randomly initialised, so there is no letter prior; no cap on the option count in principle (the template still letters at most 26) | 2·256·(d + 1) + 2d |
+
+All four keep the per-type temperatures and the losses unchanged. They run in fp32 and are never LoRA-wrapped (`all-linear` skips `scoring_head`). `SWIFT_HEAD_LR` gives the head's parameters their own learning rate, as one extra optimizer group on the same schedule; strands-decider uses 1e-3 for its randomly initialised head. Without it the head trains at the LoRA rate, where Jeff's correction barely moves (|A| ≈ 5e-4 after 1500 steps at 1e-4).
+
+The `jeff` and `pointer` heads read hidden states, not only letter logits. `ScoringModelLoader._positions_forward` passes the readout (and option) positions to the base model as `logits_to_keep` and captures lm_head's input there with a forward hook. No full-sequence logits or hidden states are kept.
+
 ## What was changed in ms-swift
 
 The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below. They affect only `generic_decision`, except the last-token readout, which every letter-head (JEV) model uses and which gives the same outputs. Clef and OmniJev are unchanged.
@@ -55,6 +70,9 @@ The vendored `ms-swift/` is upstream commit `5c7f3ae` plus the changes below. Th
 | `swift/model/models/decision.py`, `swift/model/decision_head.py` | **Last-token readout.** `JevVerbalizerHead` sets `reads_last_token`, and `ScoringModelLoader._last_token_forward` passes each question's readout position to the base model as `logits_to_keep`. `lm_head` (plus Gemma's final logit softcapping) then runs only there, giving `[questions, vocab]` instead of `[batch, seq_len, vocab]` logits, and no hidden states are kept. The probabilities are unchanged: `tests/test_last_token_readout.py`, and bit-identical OpenDecisions predictions for the trained Qwen3.5-2B and Gemma-4-31B (chat) checkpoints |
 | `docs/source_en/BestPractices/Decision.md` | describes the letter readout |
 | `swift/template/templates/decision.py`, `swift/template/constant.py` | a second template, `generic_decision_chat` (see *Prompt templates* above) |
+| `swift/model/decision_head.py`, `swift/model/models/decision.py`, `swift/template/templates/decision.py` | **Readout heads** (see *Readout heads* above): `JeffResidualHead`, `PointerOptionHead`, `JevVerbalizerHead.without_bias`, chosen with `SWIFT_DECISION_HEAD`; the hidden-state readout `_positions_forward`; the option-end positions of `generic_decision_chat` (`decision_meta['option_spans']`, only for the pointer head). Tests: `tests/test_decision_heads.py` |
+| `swift/trainers/decision_trainer.py` | `SWIFT_HEAD_LR`: the head's own learning rate |
+| `swift/utils/transformers_utils.py` | `find_all_linears` (`--target_modules all-linear`) skips `scoring_head` |
 | `swift/callbacks/temperature_calibration.py` | `SWIFT_CALIBRATION_SCORE_LOSS` (`rps`, the default, `brier` or `nll`) selects the objective of the score kind's temperature; the global, choice and yes/no temperatures keep `SWIFT_CALIBRATION_LOSS` (Brier). The out-of-fold report adds score nRPS and the expected-level error \|E − gold\| / (K − 1), the error behind OpenDecisions' score competence (`tests/test_temperature_fit.py`) |
 
 Everything else lives in this repository, outside ms-swift:

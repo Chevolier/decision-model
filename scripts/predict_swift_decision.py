@@ -1,6 +1,6 @@
 """OpenDecisions predictions from an ms-swift decision model (generic_decision, letter readout), in score.py's format.
 
-    python scripts/predict_swift_decision.py --model /path/to/Qwen3.5-9B --adapters output/.../checkpoint-400 \
+    python scripts/predict_swift_decision.py --model /path/to/Qwen3.5-9B --adapters checkpoints/.../checkpoint-400 \
         --data data/OpenDecisions/opendecisions.jsonl --out predictions.jsonl
     python scripts/predict_swift_decision.py --model /path/to/Qwen3.5-9B --data ... --out ...     # zero-shot
 

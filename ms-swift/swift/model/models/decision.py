@@ -5,7 +5,8 @@ from functools import wraps
 from transformers import PretrainedConfig, PreTrainedModel
 from typing import Optional
 
-from swift.model.decision_head import ClefJointSchemaHead, JevVerbalizerHead, OmniJevHead, ScoringHead
+from swift.model.decision_head import (ClefJointSchemaHead, JeffResidualHead, JevVerbalizerHead, OmniJevHead,
+                                       PointerOptionHead, ScoringHead, decision_head_type)
 from swift.model.omnijev_branch import (OPT_CLOSE, OPT_OPEN, add_option_tokens, branch_questions, find_rope_owner,
                                         is_hybrid, prefix_inputs, rope_positions, rows_from_ids)
 from swift.model.patcher import patch_module_forward
@@ -60,6 +61,8 @@ class ScoringModelLoader(ModelLoader):
         kwargs['return_dict'] = True
         if head.reads_last_token and meta is not None:
             return ScoringModelLoader._last_token_forward(head, origin_forward, meta, args, kwargs)
+        if head.reads_hidden_positions:
+            return ScoringModelLoader._positions_forward(self, head, origin_forward, meta, args, kwargs)
         kwargs['output_hidden_states'] = True
         output = origin_forward(*args, **kwargs)
         hidden_states = output.hidden_states[-1]
@@ -85,6 +88,52 @@ class ScoringModelLoader(ModelLoader):
         else:  # the model ignored logits_to_keep and returned every position
             read_logits = logits[rows, cols]
         return head(None, read_logits, {**meta, 'lm_logits_at_readout': True})
+
+    @staticmethod
+    def _positions_forward(model, head: ScoringHead, origin_forward, meta, args, kwargs):
+        """The final hidden states (lm_head's input) and logits at each question's last prompt token, and for heads
+        with `reads_option_positions` at each option's last token (`meta['option_spans']`, one (start, end) token span
+        per option, relative to the unpadded sequence). The base model runs lm_head only at those positions
+        (`logits_to_keep`); a forward hook on lm_head captures its input there.
+        """
+        ref = kwargs.get('input_ids', args[0] if args else None)
+        if ref is None:
+            ref = kwargs['inputs_embeds']
+        padded_len, device = ref.shape[1], ref.device
+        rows, cols = JevVerbalizerHead._readout_positions(meta['record_index'], meta, padded_len, device)
+        all_rows, all_cols = [rows], [cols]
+        if head.reads_option_positions:
+            seq_lens = meta.get('seq_lens')
+            opt_rows, opt_cols, sizes = [], [], []
+            for ri, spans in zip(meta['record_index'], meta['option_spans']):
+                pad = padded_len - int(seq_lens[ri]) if meta.get('left_padding') and seq_lens is not None else 0
+                opt_rows += [int(ri)] * len(spans)
+                opt_cols += [pad + int(end) - 1 for _, end in spans]
+                sizes.append(len(spans))
+            if sizes != [int(n) for n in meta['n_options']]:
+                raise ValueError(f'decision: option positions {sizes} do not match the option counts '
+                                 f'{meta["n_options"]}; the template must record option_spans for this head.')
+            all_rows.append(torch.as_tensor(opt_rows, dtype=torch.long, device=device))
+            all_cols.append(torch.as_tensor(opt_cols, dtype=torch.long, device=device))
+        flat_rows, flat_cols = torch.cat(all_rows), torch.cat(all_cols)
+        keep, inverse = torch.unique(flat_cols, return_inverse=True)
+        kwargs['logits_to_keep'] = keep
+        captured = []
+        hook = model.get_output_embeddings().register_forward_hook(lambda m, inp, out: captured.append(inp[0]))
+        try:
+            logits = origin_forward(*args, **kwargs).logits
+        finally:
+            hook.remove()
+        hidden = captured[-1]
+        if hidden.shape[1] != keep.numel():
+            raise RuntimeError(f'decision: the base model ignored logits_to_keep ({hidden.shape[1]} positions for '
+                               f'{keep.numel()} kept)')
+        n_q = rows.numel()
+        flat_hidden = hidden[flat_rows, inverse]  # [total_q + total_options, d]
+        meta = {**meta, 'readout_hidden': flat_hidden[:n_q], 'readout_logits': logits[rows, inverse[:n_q]]}
+        if head.reads_option_positions:
+            meta['option_hidden'] = list(torch.split(flat_hidden[n_q:], sizes))
+        return head(None, None, meta)
 
     @staticmethod
     def _match_head_dtype_device(model: PreTrainedModel, head: ScoringHead) -> ScoringHead:
@@ -322,7 +371,11 @@ class GenericDecisionLoader(ScoringModelLoader):
                   model_kwargs) -> PreTrainedModel:
         model = ModelLoader.get_model(self, model_dir, config, processor, model_kwargs)
         tokenizer = self._get_tokenizer(processor)
-        head = self.head_cls.from_tokenizer(tokenizer, config=config)
+        head_type = decision_head_type()
+        head_cls = {'jeff': JeffResidualHead, 'pointer': PointerOptionHead}.get(head_type, self.head_cls)
+        head = head_cls.from_tokenizer(tokenizer, config=config)
+        if head_type == 'letter_nobias':
+            head = head.without_bias()
         self.attach_scoring_head(model, head)
         from swift.model.decision_head import maybe_load_trained_scoring_head
         maybe_load_trained_scoring_head(model, model_dir)

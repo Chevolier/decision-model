@@ -10,12 +10,12 @@
 #   2. speed: SPEED_STEPS (default 10) full steps of 192 questions on 20,000 random training rows; seconds per step
 #      from step 3 on. With --group_by_length true, use enough steps to cover whole length-sorted chunks (each chunk
 #      is 50 micro-batches per GPU, sorted longest first), e.g. SPEED_STEPS=30.
-# Writes output/smoke/<tag>/summary.txt; the best candidate is the fastest one that passed the memory probe.
+# Writes checkpoints/smoke/<tag>/summary.txt; the best candidate is the fastest one that passed the memory probe.
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); cd "$REPO"
 TAG=$1; MODEL=$2; CANDIDATES=$3; shift 3
-OUT=output/smoke/$TAG; mkdir -p "$OUT"
+OUT=checkpoints/smoke/$TAG; mkdir -p "$OUT"
 TOTAL=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
 LIMIT_MIB=${LIMIT_MIB:-$(( TOTAL * 92 / 100 ))}
 

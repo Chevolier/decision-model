@@ -1,4 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import os
 import torch
 from peft import PeftModel
 
@@ -29,6 +30,25 @@ class ScoringTrainer(Trainer):
                 p.requires_grad_(True)
             if p.dtype == torch.float16:
                 p.data = p.data.to(torch.float32)
+
+    def create_optimizer(self, model=None):
+        """With SWIFT_HEAD_LR set, the scoring head's parameters get their own learning rate (one extra param group,
+        same schedule): a randomly initialised head (e.g. the pointer head) needs a bigger step than the LoRA."""
+        optimizer = super().create_optimizer(model)
+        head_lr = os.environ.get('SWIFT_HEAD_LR')
+        if optimizer is None or not head_lr:
+            return optimizer
+        head_ids = {id(p) for n, p in self.model.named_parameters() if 'scoring_head' in n and p.requires_grad}
+        moved = [p for g in optimizer.param_groups for p in g['params'] if id(p) in head_ids]
+        if not moved:
+            return optimizer
+        template = {k: v for k, v in optimizer.param_groups[0].items() if k != 'params'}
+        for g in optimizer.param_groups:
+            g['params'] = [p for p in g['params'] if id(p) not in head_ids]
+        optimizer.param_groups = [g for g in optimizer.param_groups if g['params']]
+        optimizer.add_param_group({**template, 'params': moved, 'lr': float(head_lr), 'weight_decay': 0.0})
+        logger.info(f'decision: scoring_head ({sum(p.numel() for p in moved)} parameters) at learning rate {head_lr}.')
+        return optimizer
 
     def _save(self, output_dir=None, state_dict=None):
         super()._save(output_dir, state_dict)

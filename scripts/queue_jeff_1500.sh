@@ -21,9 +21,9 @@ S1500=(--max_steps 1500 --warmup_steps 940 --lr_scheduler_kwargs '{"num_decay_st
 say() { echo "QUEUE $(date -u +%FT%TZ) $*"; }
 
 latest_checkpoint() {   # the highest-step checkpoint of a run, over every v*-* folder (resumes write new ones)
-    ls -d output/"$1"/v*-*/checkpoint-* 2>/dev/null | awk -F'checkpoint-' '{print $NF" "$0}' | sort -n | tail -1 | cut -d' ' -f2-
+    ls -d checkpoints/"$1"/v*-*/checkpoint-* 2>/dev/null | awk -F'checkpoint-' '{print $NF" "$0}' | sort -n | tail -1 | cut -d' ' -f2-
 }
-has_checkpoint() { ls -d output/"$1"/v*-*/checkpoint-"$2" >/dev/null 2>&1; }
+has_checkpoint() { ls -d checkpoints/"$1"/v*-*/checkpoint-"$2" >/dev/null 2>&1; }
 missing_evals() { local s out=""; for s in $2; do [[ -f outputs/jeff_eval/$1/checkpoint-$s/report.json ]] || out+="$s "; done; echo "$out"; }
 
 train_to() {   # $1 name, $2 model, $3 PER_DEVICE, $4 final step, rest: swift arguments
@@ -78,7 +78,7 @@ if [[ -z "$PD2" ]]; then
     SPEED_STEPS=30 scripts/smoke_batch_size.sh qwen2b_gbl "$Q2" "${QWEN2B_CANDIDATES:-24 12 8}" --template generic_decision_chat \
         --group_by_length true > "$LOGS/queue_qwen2b_smoke.log" 2>&1
     PD2=$(grep -oE "BEST PER_DEVICE=[0-9]+" "$LOGS/queue_qwen2b_smoke.log" | grep -oE "[0-9]+$")
-    say "qwen 2B smoke: $(tr '\n' ' ' < output/smoke/qwen2b_gbl/summary.txt)"
+    say "qwen 2B smoke: $(tr '\n' ' ' < checkpoints/smoke/qwen2b_gbl/summary.txt)"
     [[ -n "$PD2" ]] || { PD2=8; say "qwen 2B smoke chose nothing; falling back to PER_DEVICE=8"; }
 fi
 say "qwen 2B: PER_DEVICE=$PD2 group_by_length=1"

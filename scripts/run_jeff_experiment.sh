@@ -7,7 +7,7 @@
 # Training: scripts/train_swift_decision.sh with data/jeff_swift, the chat template, 800 steps of 192 questions,
 # warm-up to step 500, constant to 600, cosine to zero at 800 (the 400-step schedule stretched, as in Exp6). A
 # checkpoint every 100 steps, all kept, each with its optimizer, scheduler and RNG state, so a run resumes with
-# RESUME=output/<name>/v0-<date>/checkpoint-<n>. Evaluation: scripts/eval_decision_suite.sh on EVAL_STEPS (default
+# RESUME=checkpoints/<name>/v0-<date>/checkpoint-<n>. Evaluation: scripts/eval_decision_suite.sh on EVAL_STEPS (default
 # "400 800") into outputs/jeff_eval/<name>/checkpoint-<n>/. SKIP_TRAIN=1 only evaluates. With W&B credentials in
 # ~/.netrc, training logs to the run <name> and each evaluation to <name>-eval (scripts/log_eval_wandb.py).
 set -euo pipefail
@@ -15,7 +15,7 @@ set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); cd "$REPO"
 MODEL=$(realpath "$1"); NAME=$2; shift 2
 TEMPLATE=${TEMPLATE:-generic_decision_chat}
-OUT=output/$NAME
+OUT=checkpoints/$NAME
 if [[ -z "${SKIP_TRAIN:-}" ]]; then
     DECIDER_SWIFT_DATA=$REPO/data/jeff_swift scripts/train_swift_decision.sh "$MODEL" "$OUT" --template "$TEMPLATE" \
         --max_steps 800 --warmup_steps 500 --lr_scheduler_kwargs '{"num_decay_steps": 200, "decay_type": "cosine"}' \

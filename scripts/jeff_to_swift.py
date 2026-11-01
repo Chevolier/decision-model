@@ -6,6 +6,7 @@ Writes
   train.jsonl          DecisionBank-260k, soft targets (`gold` is the row's target distribution, or one-hot on `label`
                        where it has none); choice options shuffled once (seed 0), noul false first, score lowest first
   val.jsonl            the 3,884-row stand-in validation set, the same conversion without shuffling
+  val_hard.jsonl       the hard-tier calibration set (scripts/make_hard_calibration.py), if it has been built
   eval/<set>.jsonl     records for the record-format sets, Jev items for OpenDecisions and JevBench (scored by score.py)
   stats.json           counts
 
@@ -158,6 +159,10 @@ def main():
     stats["train"] = {"rows": n, "records": write(out / "train.jsonl", records)}
     records, n = bank_file_to_records([REPO / "data" / "val" / "DecisionBank-heldout" / "val.jsonl"], None)
     stats["val"] = {"rows": n, "records": write(out / "val.jsonl", records)}
+    hard = REPO / "data" / "val" / "DecisionBank-hard" / "val_hard.jsonl"
+    if hard.exists():
+        records, n = bank_file_to_records([hard], None)
+        stats["val_hard"] = {"rows": n, "records": write(out / "val_hard.jsonl", records)}
 
     ev = {}
     # Jev items, scored by OpenDecisions' score.py; JevBench needs the tier, which its file names give
