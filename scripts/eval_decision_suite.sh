@@ -8,7 +8,8 @@
 #
 # One container per GPU runs scripts/predict_decision_sets.py on its shard of every set (one model load), then
 # scripts/score_decision_sets.py writes report.md and report.json. Environment: IMAGE, MOUNT (as in training),
-# GPU_IDS (default 0..gpus-1), SETS (default val.jsonl, val_hard.jsonl when it exists, and every eval/*.jsonl).
+# GPU_IDS (default 0..gpus-1), SETS (default val.jsonl, val_hard.jsonl and extra/*.jsonl when they exist, and every
+# eval/*.jsonl; extra/ holds calibration sets such as decider_heldout_rest.jsonl).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -25,7 +26,7 @@ IMAGE=${IMAGE:-strands-decider:latest}
 MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
 MODEL=$(realpath "$MODEL"); [[ -n "$ADAPTERS" ]] && ADAPTERS=$(realpath "$ADAPTERS"); mkdir -p "$OUT/preds"; OUT=$(realpath "$OUT")
 DATA=$REPO/data/jeff_swift
-read -r -a SETS <<< "${SETS:-$DATA/val.jsonl $(ls "$DATA"/val_hard.jsonl 2>/dev/null) $(ls "$DATA"/eval/*.jsonl | tr '\n' ' ')}"
+read -r -a SETS <<< "${SETS:-$DATA/val.jsonl $(ls "$DATA"/val_hard.jsonl "$DATA"/extra/*.jsonl 2>/dev/null | tr '\n' ' ') $(ls "$DATA"/eval/*.jsonl | tr '\n' ' ')}"
 read -r -a GPUS <<< "${GPU_IDS:-$(seq -s ' ' 0 $((NGPU - 1)))}"
 rm -f "$OUT"/preds/*.jsonl
 # The adapter's head architecture (letter, jeff or pointer; scoring_head.json), which the model must be built with

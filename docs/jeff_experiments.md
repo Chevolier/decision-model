@@ -13,6 +13,7 @@ scripts/fetch_jeff_data.sh                                              # data/t
 python3 scripts/make_hard_calibration.py --bank data/train/DecisionBank/data/DecisionBank-625k \
     --val data/val/DecisionBank-heldout/val.jsonl --out data/val/DecisionBank-hard   # optional: the 3,000-row hard set
 python3 scripts/jeff_to_swift.py --out data/jeff_swift                  # ms-swift records: train, val, val_hard, eval/
+python3 scripts/make_decider_calibration.py   # data/jeff_swift/extra/decider_heldout_rest.jsonl: calibration set for decider_temperature
 ```
 
 - Put OpenDecisions in `data/OpenDecisions/` (its `score.py` scores OpenDecisions and JevBench public).
@@ -50,7 +51,7 @@ scripts/eval_decision_suite.sh --model $MOUNT/Models/Qwen3.5-9B --template gener
     --out outputs/jeff_eval/<run>/zeroshot                              # no adapter: the zero-shot base model
 ```
 
-One container per GPU predicts its shard of every set (`scripts/predict_decision_sets.py`): val, val_hard when it exists, and every `data/jeff_swift/eval/*.jsonl`. `scripts/score_decision_sets.py` then writes the report. The head type is read from the adapter's `scoring_head.json`, so no head variable is needed here.
+One container per GPU predicts its shard of every set (`scripts/predict_decision_sets.py`): val, val_hard and `data/jeff_swift/extra/*.jsonl` when they exist, and every `data/jeff_swift/eval/*.jsonl`. `scripts/score_decision_sets.py` then writes the report. The head type is read from the adapter's `scoring_head.json`, so no head variable is needed here.
 
 Each report scores every set under these temperature cases, all from the same saved predictions:
 
@@ -60,6 +61,7 @@ Each report scores every set under these temperature cases, all from the same sa
 | `val_temperature` | one T per question type fitted on the 3,884 val questions (Brier for choice and yes/no, RPS for score) |
 | `hard_temperature` | `val_temperature` with the choice T refitted by NLL on val's 192 hard-tier choice questions. OpenDecisions scores choice calibration on its hard tier only, and the trained models are overconfident there |
 | `hard_set_temperature` | the same refit on the 3,000-row `val_hard` set, when it was predicted; for comparison only, as it does not help (the trained models get about 95% of it right) |
+| `decider_temperature` | the same refit on decider's unused held-out rows (`extra/decider_heldout_rest.jsonl`, 3,300 choice questions), when they were predicted. **The best case**: trained models are overconfident there as on OpenDecisions' hard tier (Gemma-4-31B-it seed 2: OpenDecisions 88.00 with `hard_temperature`, 88.67 with this) |
 
 To rescore saved predictions after a scorer change, without the GPU:
 
@@ -71,7 +73,7 @@ docker run --rm -v $MOUNT:$MOUNT -w $REPO -v $HOME/.netrc:/root/.netrc:ro strand
     python -I scripts/log_eval_wandb.py --report $d/report.json --name <run> --step 1500     # step 0 = zero-shot
 ```
 
-`scripts/compare_temperature_fits.py` compares temperature objectives (Brier/RPS, NLL with T ≥ 1, global NLL) on saved predictions.
+`scripts/calibration_experiments.py` compares choice-temperature variants (global, per option count, per input length, entropy- or confidence-dependent) fitted on several calibration pools, scored on OpenDecisions and JevBench (CPU, from saved predictions; pass `--extra-preds` for predictions of `extra/` sets made separately). `scripts/compare_temperature_fits.py` compares temperature objectives (Brier/RPS, NLL with T ≥ 1, global NLL) on saved predictions.
 
 ## 4. The experiments
 
@@ -153,10 +155,24 @@ About 2.5 h each with the four evaluations. Unit tests for the heads: `docker ru
 | Qwen3.5-9B, pointer head | 1500 | 78.75 / 79.55 / 80.25 | 75.87 / 73.83 |
 | Qwen3.5-9B, letter head without biases | 1500 | 77.12 / 78.11 / 79.02 | 71.48 / 71.65 |
 | Gemma-4-31B-it, 800 steps | 800 | 87.36 / 87.41 / 87.65 | 83.41 / 83.40 |
-| Gemma-4-31B-it, Jeff 1.1 schedule, seeds 0 / 1 / 2 (hard T) | 1500 | 86.69 / 87.63 / **88.00** | 81.61 / 82.22 / 81.68 (no T) |
+| Gemma-4-31B-it, Jeff 1.1 schedule, seeds 0 / 1 / 2 (hard T) | 1500 | 86.69 / 87.63 / 88.00 | 81.61 / 82.22 / 81.68 (no T) |
+| Gemma-4-31B-it, seed 2, `decider_temperature` | 1500 | **88.67** | 82.36 |
 | Gemma-4-31B-it, soup of the 3 seeds | 1500 | 87.13 / 87.30 / 87.79 | 81.38 / 81.00 |
 
 For reference: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. Run-to-run noise is about 1–2 OpenDecisions points: the three Gemma seeds spread 1.3, and the bias-free 9B run is within 1.7 of the baseline although its biases are the only change and stay below 0.006.
+
+### 4.6 Released strands-decider models on every set
+
+```bash
+OUT=outputs/strands_decider_eval/strands-decider-2B-qwen3.5-v1-2610/all_sets
+for g in 0 1 2 3 4 5 6 7; do   # one container per GPU; the strands-decider source (src/) on PYTHONPATH
+    docker run -d --gpus device=$g -v $MOUNT:$MOUNT -w $REPO -e HF_HOME=$MOUNT/hf_cache -e PYTHONPATH=$MOUNT/Softwares/strands-decider/src \
+        strands-decider:latest python scripts/predict_strands_decider_sets.py --checkpoint $MOUNT/Models/strands-decider-2B-qwen3.5-v1-2610 \
+        --sets data/jeff_swift/val.jsonl data/jeff_swift/eval/*.jsonl --out-dir $OUT/preds --shard $g --num-shards 8
+done   # then, once all have finished: score as served (their own temperature, so served T = 1 here)
+echo '{"checkpoint": "strands-decider-2B (served)", "served_temperatures": {"noul": 1, "choice": 1, "score": 1}}' > $OUT/served.json
+docker run --rm -v $MOUNT:$MOUNT -w $REPO strands-decider:latest python -I scripts/score_decision_sets.py --pred-dir $OUT/preds --served-from $OUT/served.json --out $OUT
+```
 
 ## 6. Queues and multiple hosts
 
@@ -178,4 +194,5 @@ grep '^QUEUE' logs/$(date +%F)/queue_rps_soup.log        # stage lines; the last
 Practical notes:
 - **Do not edit a bash script that a running queue executes** (the queue itself, `run_jeff_experiment.sh`, `train_swift_decision.sh`, `eval_decision_suite.sh`). Bash reads scripts while running them, so the running copy breaks. Python scripts are safe to edit.
 - **Files written by the containers are owned by root** and some are not world-readable. Copy checkpoints between hosts with `sudo rsync` on a host.
+- **NVIDIA driver after an automatic update:** an unattended upgrade can install a new kernel without the DKMS driver module and a fabric manager newer than the driver; the GPUs then vanish after a reboot. Fix: `sudo apt-get install linux-headers-$(uname -r)` (DKMS rebuilds the module), install the fabric manager matching the driver version (`apt-get download nvidia-fabricmanager=<driver version>-1ubuntu1 && sudo dpkg -i ...`), `sudo apt-mark hold nvidia-fabricmanager`, then `sudo modprobe nvidia && sudo systemctl restart nvidia-fabricmanager`.
 - **A second host with its own file system** needs the code and `data/` (rsync, excluding `checkpoints/`, `outputs/` and `wandb/`), the base models, the image (`docker build`) and `~/.netrc`.

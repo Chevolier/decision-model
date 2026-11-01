@@ -64,8 +64,8 @@ def _described(description: str, *names: str):
     return None if d.lower() in {n.lower() for n in names} | {""} else d
 
 
-def bank_row_to_record(row: dict, rng: random.Random | None) -> dict | None:
-    """A DecisionBank-format row (also SemIf's and WANLI's) -> a record with a target distribution as `gold`.
+def bank_row_to_item(row: dict, rng: random.Random | None) -> tuple[dict, list[float]] | None:
+    """A DecisionBank-format row (also SemIf's and WANLI's) -> (Jev item, target distribution in its option order).
 
     rng shuffles choice options (training); None keeps the stored order.
     """
@@ -103,6 +103,15 @@ def bank_row_to_record(row: dict, rng: random.Random | None) -> dict | None:
         state = json.loads(state)
     item = {"id": row["id"], "family": row.get("family", ""), "state": state,
             "question": {"type": qtype, "instructions": row["question"], "criteria": criteria}}
+    return item, gold
+
+
+def bank_row_to_record(row: dict, rng: random.Random | None) -> dict | None:
+    """A DecisionBank-format row -> a record with a target distribution as `gold` (see bank_row_to_item)."""
+    converted = bank_row_to_item(row, rng)
+    if converted is None:
+        return None
+    item, gold = converted
     record, _ = jev_item_to_record(item)
     record["questions"][0]["gold"] = gold
     return record

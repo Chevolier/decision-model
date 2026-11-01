@@ -33,7 +33,7 @@ OpenDecisions Capability with per-type temperatures fitted on val, and with the 
 | Qwen3.5-2B | 1200 | 66.15 / 69.11 | 70.23 |
 | Qwen3.5-9B | 1500 | 79.84 / 80.58 | 77.35 |
 | Gemma-4-31B-it | 800 | 87.41 / 87.65 | 83.41 |
-| Gemma-4-31B-it, Jeff 1.1 schedule, best of 3 seeds | 1500 | 87.56 / **88.00** | 81.68 |
+| Gemma-4-31B-it, Jeff 1.1 schedule, best of 3 seeds | 1500 | 87.56 / 88.00; **88.67** with the choice T fitted on decider's unused held-out rows | 81.68 |
 | Gemma-4-31B-it, soup of the 3 seeds | 1500 | 87.30 / 87.79 | 81.38 |
 
 For reference: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. Ablations on Qwen3.5-9B (RPS loss term; letter, Jeff and pointer heads; no letter biases) all land within 1–2 points, about the run-to-run noise. Commands and every result: [docs/jeff_experiments.md](docs/jeff_experiments.md).
@@ -107,9 +107,10 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 | `scripts/swift_decider_plugin.py` | registers the datasets `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` for `swift` |
 | `scripts/train_swift_decision.sh`, `scripts/run_experiment.sh` | training launcher, and train + evaluate end to end |
 | `scripts/predict_swift_decision.py`, `scripts/eval_opendecisions.sh`, `scripts/od_breakdown.py` | OpenDecisions prediction, sharded evaluation and breakdown |
-| `scripts/fetch_jeff_data.sh`, `scripts/make_jeff_val.py`, `scripts/sample_eval_sets.py`, `scripts/make_hard_calibration.py`, `scripts/jeff_to_swift.py` | Jeff's data: download, stand-in validation set, evaluation samples, hard-tier calibration set, conversion |
+| `scripts/fetch_jeff_data.sh`, `scripts/make_jeff_val.py`, `scripts/sample_eval_sets.py`, `scripts/make_hard_calibration.py`, `scripts/make_decider_calibration.py`, `scripts/jeff_to_swift.py` | Jeff's data: download, stand-in validation set, evaluation samples, calibration sets (DecisionBank hard tier; decider's unused held-out rows), conversion |
 | `scripts/run_jeff_experiment.sh`, `scripts/eval_decision_suite.sh`, `scripts/predict_decision_sets.py`, `scripts/score_decision_sets.py`, `scripts/log_eval_wandb.py` | train + evaluate on Jeff's data; the evaluation suite, its scorer (four temperature cases) and W&B logging |
-| `scripts/soup_lora.py`, `scripts/compare_temperature_fits.py`, `scripts/predict_strands_decider.py` | exact LoRA soup of several runs; temperature-fit comparison; released strands-decider models on OpenDecisions |
+| `scripts/soup_lora.py`, `scripts/compare_temperature_fits.py`, `scripts/calibration_experiments.py` | exact LoRA soup of several runs; temperature-objective comparison; choice-temperature variants and calibration pools |
+| `scripts/predict_strands_decider.py`, `scripts/predict_strands_decider_sets.py` | released strands-decider models, served by their own engine, on OpenDecisions-format items / on every evaluation set |
 | `scripts/queue_*.sh`, `scripts/smoke_batch_size.sh` | the experiment queues (with retries) and the batch-size smoke test |
 | `scripts/refit_temperature.py` | refit a trained checkpoint's temperatures from its `decider_val` predictions, e.g. with RPS for score questions |
 | `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |
