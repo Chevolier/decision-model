@@ -31,6 +31,7 @@ OpenDecisions Capability with per-type temperatures fitted on val, and with the 
 | Model | Steps | OpenDecisions, val T / hard T | JevBench public (no T) |
 |---|---:|---|---:|
 | Qwen3.5-2B | 1200 | 66.15 / 69.11 | 70.23 |
+| Qwen3.5-4B | 1500 | 77.28 / 77.39; 78.36 with the decider-fitted choice T | 76.85 |
 | Qwen3.5-9B | 1500 | 79.84 / 80.58 | 77.35 |
 | Gemma-4-31B-it | 800 | 87.41 / 87.65 | 83.41 |
 | Gemma-4-31B-it, Jeff 1.1 schedule, best of 3 seeds | 1500 | 87.56 / 88.00; **88.67** with the choice T fitted on decider's unused held-out rows | 81.68 |
@@ -111,6 +112,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 | `scripts/run_jeff_experiment.sh`, `scripts/eval_decision_suite.sh`, `scripts/predict_decision_sets.py`, `scripts/score_decision_sets.py`, `scripts/log_eval_wandb.py` | train + evaluate on Jeff's data; the evaluation suite, its scorer (four temperature cases) and W&B logging |
 | `scripts/soup_lora.py`, `scripts/compare_temperature_fits.py`, `scripts/calibration_experiments.py` | exact LoRA soup of several runs; temperature-objective comparison; choice-temperature variants and calibration pools |
 | `scripts/predict_strands_decider.py`, `scripts/predict_strands_decider_sets.py` | released strands-decider models, served by their own engine, on OpenDecisions-format items / on every evaluation set |
+| `scripts/build_deck.py` | the summary slide deck (python-pptx, from the AWS template) |
 | `scripts/queue_*.sh`, `scripts/smoke_batch_size.sh` | the experiment queues (with retries) and the batch-size smoke test |
 | `scripts/refit_temperature.py` | refit a trained checkpoint's temperatures from its `decider_val` predictions, e.g. with RPS for score questions |
 | `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |

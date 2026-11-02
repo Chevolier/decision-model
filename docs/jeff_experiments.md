@@ -149,6 +149,7 @@ About 2.5 h each with the four evaluations. Unit tests for the heads: `docker ru
 | Run | Step | OpenDecisions | JevBench public (no T / val T) |
 |---|---:|---|---|
 | Qwen3.5-2B, 1500 steps | 1200 | 67.04 / 66.15 / 69.11 | 70.23 / 68.58 |
+| Qwen3.5-4B, 1500 steps (decider T: 78.36) | 1500 | 76.19 / 77.28 / 77.39 | 76.85 / 77.14 |
 | Qwen3.5-9B, 1500 steps from scratch | 1500 | 79.23 / 79.84 / 80.58 | 77.35 / 75.16 |
 | Qwen3.5-9B, CE only (no RPS) | 1500 | 78.10 / 78.82 / 79.48 | 71.20 / 72.82 |
 | Qwen3.5-9B, Jeff head | 1500 | 78.00 / 79.15 / 79.73 | 69.15 / 70.35 |
@@ -162,7 +163,16 @@ About 2.5 h each with the four evaluations. Unit tests for the heads: `docker ru
 
 For reference: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. Run-to-run noise is about 1–2 OpenDecisions points: the three Gemma seeds spread 1.3, and the bias-free 9B run is within 1.7 of the baseline although its biases are the only change and stay below 0.006.
 
-### 4.6 Released strands-decider models on every set
+### 4.6 Qwen3.5-4B, and the 16-slot letter head
+
+```bash
+scripts/queue_qwen35_4b.sh                    # jeff_qwen35_4b_chat_1500: the 2B / 9B recipe on Qwen3.5-4B
+SWIFT_DECISION_HEAD=letter16 NAME=jeff_qwen35_4b_chat_1500_letter16 IMAGE=strands-decider:heads16 scripts/queue_qwen35_4b.sh
+```
+
+The second run limits the letter head to A–P as Jeff's; no training, OpenDecisions or JevBench question has more than 16 options, so only decider's 17–26-option held-out tasks are answered in groups.
+
+### 4.7 Released strands-decider models on every set
 
 ```bash
 OUT=outputs/strands_decider_eval/strands-decider-2B-qwen3.5-v1-2610/all_sets
@@ -183,6 +193,7 @@ docker run --rm -v $MOUNT:$MOUNT -w $REPO strands-decider:latest python -I scrip
 | `scripts/queue_jeff_1500.sh` | the 1500-step runs and resumes (4.2) |
 | `scripts/queue_rps_soup.sh` | the RPS ablation (4.3), the Gemma seeds and the soup (4.4) |
 | `scripts/queue_heads.sh` | the head comparison (4.5), image `strands-decider:heads`; it waits for `queue_rps_soup.sh` to finish |
+| `scripts/queue_qwen35_4b.sh` | Qwen3.5-4B, 1500 steps; with `SWIFT_DECISION_HEAD=letter16`, the 16-slot variant |
 | `scripts/queue_gemma_ablations.sh` | Gemma-4-31B-it on Jeff 1.1's schedule, seed 0: no letter biases, no RPS, Jeff's head, pointer head (heads at head learning rate 1e-3) |
 | `scripts/queue_east.sh` | the rest of rounds 3–4 moved to a second host: Gemma seed 2, the soup once seed 1 is copied (`checkpoints/jeff_gemma4_31b_j11_s1/COPIED`), then `queue_heads.sh` |
 

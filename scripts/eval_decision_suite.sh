@@ -30,7 +30,7 @@ read -r -a SETS <<< "${SETS:-$DATA/val.jsonl $(ls "$DATA"/val_hard.jsonl "$DATA"
 read -r -a GPUS <<< "${GPU_IDS:-$(seq -s ' ' 0 $((NGPU - 1)))}"
 rm -f "$OUT"/preds/*.jsonl
 # The adapter's head architecture (letter, jeff or pointer; scoring_head.json), which the model must be built with
-HEAD=$( [[ -n "$ADAPTERS" ]] && grep -o '"head_type": *"[a-z_]*"' "$ADAPTERS/scoring_head.json" 2>/dev/null | grep -o '[a-z_]*"$' | tr -d '"' || true)
+HEAD=$( [[ -n "$ADAPTERS" ]] && grep -o '"head_type": *"[a-z0-9_]*"' "$ADAPTERS/scoring_head.json" 2>/dev/null | grep -o '[a-z0-9_]*"$' | tr -d '"' || true)
 HEAD=${HEAD:-letter}
 
 PREFIX="suite_eval_$$"

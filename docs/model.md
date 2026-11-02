@@ -50,6 +50,7 @@ On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time w
 |---|---|---|
 | `letter` (default) | the letter readout above: (log P(letter) + b_kind,slot) / T_kind | 54 biases |
 | `letter_nobias` | the same, with the biases fixed at zero (an ablation) | none |
+| `letter16` | the letter head with 16 slots (A–P), Jeff's slot count. At evaluation a choice question with more than 16 options is answered in groups of at most 16 plus a final question over the group winners (`scripts/predict_decision_sets.py`) | 34 biases |
 | `jeff` | Jeff's residual head ([jeff-serve](https://github.com/j-geuter/jeff-serve) `src/jeff/head.py`): z = letter logits + A·(h − μ)/σ + b. h is the final hidden state at the last prompt token; A (26 × d) and b start at zero, so training starts exactly at the letter readout. μ and σ are computed once on the first 6 training forwards of every rank (all-reduced), and the correction is off until then. One slot per letter, shared by every question type | 26·(d + 1) |
 | `pointer` | strands-decider's pointer head (`PointerHead`): a LayerNorm, then a scaled dot product between a 256-d query from the last prompt token and a 256-d key from each option's last token. In `generic_decision_chat` that token holds the closing brace of the option's JSON entry. Randomly initialised, so there is no letter prior; no cap on the option count in principle (the template still letters at most 26) | 2·256·(d + 1) + 2d |
 

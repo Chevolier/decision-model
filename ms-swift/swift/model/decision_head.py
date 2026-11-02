@@ -517,7 +517,7 @@ class JevVerbalizerHead(ScoringHead):
         return unk
 
     @classmethod
-    def from_tokenizer(cls, tokenizer, config=None) -> 'JevVerbalizerHead':
+    def from_tokenizer(cls, tokenizer, config=None, n_letters: int = 26) -> 'JevVerbalizerHead':
         """Random-init path for training a decision model from scratch on any CausalLM.
 
         Args:
@@ -530,9 +530,10 @@ class JevVerbalizerHead(ScoringHead):
 
         Letter readout: every kind reads the option letters that `GenericDecisionTemplate` writes
         before each option (A, B, ...), up to 26 options (A..Z). Each kind keeps its own bias block:
-        noul A..B, score A..Z, choice A..Z.
+        noul A..B, score A..Z, choice A..Z. With n_letters=16 (`letter16`, Jeff's slot count) score and choice read
+        A..P only; wider questions are answered in groups (scripts/predict_decision_sets.py).
         """
-        letters = list(string.ascii_uppercase)  # A..Z
+        letters = list(string.ascii_uppercase)[:n_letters]  # A..Z, or A..P
         noul_words, score_words, choice_words = letters[:2], letters, letters
 
         verbalizer_ids = [
@@ -550,14 +551,15 @@ class JevVerbalizerHead(ScoringHead):
 
 
 # `generic_decision` head architectures, chosen with SWIFT_DECISION_HEAD (default `letter`; `letter_nobias`: the letter
-# head with its letter biases fixed at zero) for training and inference alike; the trained head records its own in scoring_head.json (`head_type`), and loading it under another fails.
+# head with its letter biases fixed at zero; `letter16`: the letter head with 16 slots, A-P, as Jeff's) for training and
+# inference alike; the trained head records its own in scoring_head.json (`head_type`), and loading it under another fails.
 DECISION_HEAD_ENV = 'SWIFT_DECISION_HEAD'
 
 
 def decision_head_type() -> str:
     head_type = os.environ.get(DECISION_HEAD_ENV, 'letter').strip().lower() or 'letter'
-    if head_type not in ('letter', 'letter_nobias', 'jeff', 'pointer'):
-        raise ValueError(f'{DECISION_HEAD_ENV} must be letter, letter_nobias, jeff or pointer, got {head_type!r}.')
+    if head_type not in ('letter', 'letter_nobias', 'letter16', 'jeff', 'pointer'):
+        raise ValueError(f'{DECISION_HEAD_ENV} must be letter, letter_nobias, letter16, jeff or pointer, got {head_type!r}.')
     return head_type
 
 

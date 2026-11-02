@@ -373,7 +373,11 @@ class GenericDecisionLoader(ScoringModelLoader):
         tokenizer = self._get_tokenizer(processor)
         head_type = decision_head_type()
         head_cls = {'jeff': JeffResidualHead, 'pointer': PointerOptionHead}.get(head_type, self.head_cls)
-        head = head_cls.from_tokenizer(tokenizer, config=config)
+        if head_type == 'letter16':
+            head = head_cls.from_tokenizer(tokenizer, config=config, n_letters=16)
+            head.head_type = 'letter16'
+        else:
+            head = head_cls.from_tokenizer(tokenizer, config=config)
         if head_type == 'letter_nobias':
             head = head.without_bias()
         self.attach_scoring_head(model, head)

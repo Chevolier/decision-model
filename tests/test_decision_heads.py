@@ -117,3 +117,24 @@ def test_letter_head_without_bias():
     out = model(input_ids=input_ids, attention_mask=attention_mask, decision_meta=meta)
     out.logits[out.option_mask].sum().backward()
     assert head.bias.grad is None
+
+
+def test_letter_head_with_16_slots():
+    from swift.model.decision_head import JevVerbalizerHead
+
+    class Tok:
+        def encode(self, text, add_special_tokens=False):
+            return [ord(text) - 55]          # 'A' -> 10, ..., 'P' -> 25
+    head = JevVerbalizerHead.from_tokenizer(Tok(), n_letters=16)
+    assert len(head.bias) == 2 + 16 + 16
+    assert head.ranges.tolist() == [[0, 2], [18, 34], [2, 18]]   # noul, choice, score
+    model = tiny_llama().float()
+    attach(model, head)
+    input_ids, attention_mask, meta = batch(False)
+    meta['n_options'] = [2, 5, 3, 16, 4]
+    meta['max_opt'] = 16
+    out = model(input_ids=input_ids, attention_mask=attention_mask, decision_meta=dict(meta))
+    assert out.logits.shape == (5, 16)
+    meta['n_options'] = [2, 5, 3, 17, 4]
+    with pytest.raises(ValueError):
+        model(input_ids=input_ids, attention_mask=attention_mask, decision_meta=dict(meta))
