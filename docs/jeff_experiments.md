@@ -158,6 +158,7 @@ About 2.5 h each with the four evaluations. Unit tests for the heads: `docker ru
 | Gemma-4-31B-it, Jeff 1.1 schedule, seeds 0 / 1 / 2 (hard T) | 1500 | 86.69 / 87.63 / 88.00 | 81.61 / 82.22 / 81.68 (no T) |
 | Gemma-4-31B-it, seed 2, `decider_temperature` | 1500 | **88.67** | 82.36 |
 | Gemma-4-31B-it, soup of the 3 seeds | 1500 | 87.13 / 87.30 / 87.79 | 81.38 / 81.00 |
+| Gemma-4-31B-it ablations, seed 0 (`decider_temperature`): no bias / no RPS / Jeff head / pointer head | 1500 | 88.32 / 87.21 / 87.82 / 87.81 (baseline seeds 87.18–88.67) | 80.66 / 80.11 / 80.76 / 78.74 (no T) |
 
 For reference: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. Run-to-run noise is about 1–2 OpenDecisions points: the three Gemma seeds spread 1.3, and the bias-free 9B run is within 1.7 of the baseline although its biases are the only change and stay below 0.006.
 
@@ -182,6 +183,7 @@ docker run --rm -v $MOUNT:$MOUNT -w $REPO strands-decider:latest python -I scrip
 | `scripts/queue_jeff_1500.sh` | the 1500-step runs and resumes (4.2) |
 | `scripts/queue_rps_soup.sh` | the RPS ablation (4.3), the Gemma seeds and the soup (4.4) |
 | `scripts/queue_heads.sh` | the head comparison (4.5), image `strands-decider:heads`; it waits for `queue_rps_soup.sh` to finish |
+| `scripts/queue_gemma_ablations.sh` | Gemma-4-31B-it on Jeff 1.1's schedule, seed 0: no letter biases, no RPS, Jeff's head, pointer head (heads at head learning rate 1e-3) |
 | `scripts/queue_east.sh` | the rest of rounds 3–4 moved to a second host: Gemma seed 2, the soup once seed 1 is copied (`checkpoints/jeff_gemma4_31b_j11_s1/COPIED`), then `queue_heads.sh` |
 
 Each stage is retried (`ATTEMPTS`, default 3); training resumes from the run's latest checkpoint, and evaluations already reported are skipped. Launch a queue detached, so that an ssh session can end:
