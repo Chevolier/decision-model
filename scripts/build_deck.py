@@ -342,12 +342,12 @@ def build(template, out):
     s = d.blank("Three designs side by side")
     d.table(s, [
         ["", "Jeff (Geuter et al., 2026)", "strands-decider (strands-labs)", "Ours (Strands-Decider)"],
-        ["Base model", "Gemma 4 31B / Qwen 27B / 4B", "Qwen3.5-2B-Base, Gemma 4 E2B–26B", "Qwen3.5-2B / 9B, Gemma-4-31B-it"],
+        ["Base model", "Gemma 4 31B / Qwen 27B / 4B", "Qwen3.5-2B-Base, Gemma 4 E2B–26B", "Qwen3.5-2B / 4B / 9B, Gemma-4-31B-it"],
         ["Prompt", "SemIf chat prompt: JSON {evidence, criterion, options} with letters", "own plain-text layout, numbered option lines", "SemIf chat prompt (same as Jeff), thinking off"],
         ["Readout", "letter logits W₀h + learned residual A·std(h) + b", "pointer: q(last token) · k(option's last token)", "log P(letter) + bias per (type, slot)"],
         ["Head init / size", "starts exactly at the letter readout; 16 slots", "random init, 1–3M params; any option count", "letter prior from lm_head; 26 slots, 54 biases"],
         ["Loss", "soft-target CE (+ abstain unit in training)", "CE + KL to frozen model + teacher KL", "soft CE + 0.5 · RPS on score questions"],
-        ["Data", "DecisionBank (Jeff 1.1: 260k, 50/50 soft targets)", "decider v5 corpus + generated + adequacy rows", "DecisionBank-260k"],
+        ["Data", "DecisionBank-260k (Jeff 1.1): targets partly mixed with Qwen3.8-27B", "decider v5 corpus + generated + adequacy rows", "DecisionBank-260k"],
         ["Calibration", "per-type T by NLL, T ≥ 1", "one fitted temperature", "per-type T on val + choice T on hard-like data"],
         ["Extras", "3-seed LoRA soup, Jeff 1.1 schedule, optional reasoning", "LoRA soups, ordinal smoothing", "length-grouped batches, exact LoRA soup"]],
         y=Y0, h=Emu(5400000), col_w=[1.6, 4, 4, 4], size=14)
@@ -365,7 +365,7 @@ def build(template, out):
     textbox(s, X0, Emu(3900000), W, Emu(3200000), [
         "**Head:** z = c·tanh(W₀h / c) + A·std(h) + b. W₀ are lm_head's rows for the letters, so training starts exactly at the model's own letter readout; the residual adds 16 × (d + 1) parameters.",
         "**Slots are shared** by all question types; a question with k options reads the first k slots (16 max; wider questions answered in groups of 16).",
-        "**Recipe (Jeff 1.1):** DecisionBank-260k with targets 50% original / 50% Qwen3.8-27B; 1,500 steps, warm-up 250, decay over the last 100; token-budget batches; soup of 3 seeds.",
+        "**Recipe (Jeff 1.1):** DecisionBank-260k (decider and human-label rows: 50% original + 50% Qwen3.8-27B; written rows: Qwen3.8-27B; generated rows: computed); 1,500 steps, warm-up 250, decay over the last 100; token-budget batches; soup of 3 seeds.",
         "**Reported:** Jeff-1.0-Large 85.1, Jeff-1.1-Large 89.0 OpenDecisions Capability (Intelligence 83.5 / Calibration 94.5)."], size=18, color=INK)
 
     s = d.blank("strands-decider: a pointer head over option positions")
@@ -407,7 +407,7 @@ def build(template, out):
         ["", "SFT with a proper scoring rule (ours)", "RL (policy gradient, e.g. GRPO / PPO)"],
         ["What the model outputs", "the full distribution over the k options, in one pass", "a sampled option (or text) per rollout"],
         ["Training signal per question", "exact gradient of CE / RPS against the target distribution", "a scalar reward for G sampled answers"],
-        ["Soft / ambiguous targets", "used directly (DecisionBank: 50/50 soft targets)", "only through the sampled reward; usually lost"],
+        ["Soft / ambiguous targets", "used directly (DecisionBank: 21% of targets are soft)", "only through the sampled reward; usually lost"],
         ["Optimum of the objective", "p = target distribution (proper scoring rule)", "accuracy reward: p → one-hot on the best answer"],
         ["Calibration (half of Capability)", "preserved, then fixed with a temperature", "pushed toward overconfidence"],
         ["Compute per step", "one forward + backward", "G rollouts + reward + update; high variance"],
@@ -466,7 +466,7 @@ def build(template, out):
     s = d.blank("Data: train, validation, calibration and evaluation")
     d.table(s, [
         ["Role", "Set", "Questions", "Notes"],
-        ["Train", "DecisionBank-260k (Jeff 1.1)", "261,561", "choice 155,652 · yes/no 66,830 · score 39,079; soft targets; 2–16 options"],
+        ["Train", "DecisionBank-260k (Jeff 1.1)", "261,561", "choice 155,652 · yes/no 66,830 · score 39,079; 2–16 options; target_distribution (71% one-hot, 21% soft, 7% label only)"],
         ["Validation", "stand-in for Jeff's val", "3,884", "group-disjoint sample of DecisionBank-625k; temperature fit"],
         ["Calibration", "decider held-out, unused rows", "3,750", "outside the 7,800 eval sample; choice-T fit (overconfidence like OD's hard tier)"],
         ["Eval: decision", "OpenDecisions · JevBench public", "2,352 · 231", "selection metric · second benchmark"],
@@ -598,6 +598,7 @@ def build(template, out):
     d.table(s, [
         ["Run", "OpenDecisions (val T)", "JevBench (val T)"],
         ["Qwen3.5-2B · 400 → 1500 steps", "61.1 → 67.8", "61.7 → 62.4"],
+        ["Qwen3.5-4B · 400 → 1500 steps", "70.9 → 77.3", "68.2 → 77.1"],
         ["Qwen3.5-9B · 800 steps", "79.55", "74.57"],
         ["Qwen3.5-9B · 1500 from scratch", "79.84", "75.16"],
         ["Qwen3.5-9B · 800 resumed to 1500 (re-warm)", "79.73", "70.69"],
@@ -605,9 +606,9 @@ def build(template, out):
         ["Gemma-4-31B-it · resumed to 1500", "87.33", "80.00"],
         ["Gemma · Jeff 1.1 schedule, seeds 0 / 1 / 2", "86.50 / 87.03 / 87.56", "80.38 / 81.81 / 81.56"],
         ["Gemma · soup of the 3 seeds (exact LoRA concat)", "87.30", "81.00"]],
-        x=X0, y=Y0, w=Emu(8600000), h=Emu(5000000), col_w=[5, 2.4, 2.4], size=15, hilite={(1, 1), (3, 1), (3, 2), (5, 2)})
+        x=X0, y=Y0, w=Emu(8600000), h=Emu(5000000), col_w=[5, 2.4, 2.4], size=15, hilite={(1, 1), (2, 1), (4, 1), (4, 2), (6, 2)})
     textbox(s, Emu(9450000), Y0, Emu(4600000), Emu(5300000), [
-        "**Small models need the long schedule** (2B +6.7 from 400 to 1500 steps); 9B and 31B are converged by 800.",
+        "**Small models need the long schedule** (2B +6.7, 4B +6.4 from 400 to 1500 steps); 9B and 31B are converged by 800.",
         "**Never resume a finished run with a re-warm:** same OpenDecisions, −4.5 JevBench.",
         "**Jeff 1.1's schedule ties ours.**",
         "**Seeds alone move OpenDecisions by ~1–1.5.**",
