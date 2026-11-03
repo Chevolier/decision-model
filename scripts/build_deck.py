@@ -673,7 +673,7 @@ def build(template, out):
         "**RPS term:** small but consistent (+0.4 to +1.6 on 9B)",
         "**Engineering:** last-token readout, length-grouped batches (2–2.7× faster)"], [
         ("#", "Not effective (within noise)"),
-        "Letter biases (drop them)",
+        "Letter biases (drop them); 16 instead of 26 letter slots (identical training)",
         "Jeff's residual correction head",
         "strands-decider's pointer head (on ≤ 26-option benchmarks)",
         "Difficulty-aware temperatures",

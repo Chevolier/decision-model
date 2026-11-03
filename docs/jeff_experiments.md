@@ -170,7 +170,7 @@ scripts/queue_qwen35_4b.sh                    # jeff_qwen35_4b_chat_1500: the 2B
 SWIFT_DECISION_HEAD=letter16 NAME=jeff_qwen35_4b_chat_1500_letter16 IMAGE=strands-decider:heads16 scripts/queue_qwen35_4b.sh
 ```
 
-The second run limits the letter head to A–P as Jeff's; no training, OpenDecisions or JevBench question has more than 16 options, so only decider's 17–26-option held-out tasks are answered in groups.
+The second run limits the letter head to A–P as Jeff's; no training, OpenDecisions or JevBench question has more than 16 options, so only decider's 17–26-option held-out tasks are answered in groups. Result: the two runs are bit-identical through step 1300, diverge around the epoch boundary (step 1,362), and end within noise (OpenDecisions with `decider_temperature` 78.36 with 26 slots, 77.90 with 16).
 
 ### 4.7 Released strands-decider models on every set
 
