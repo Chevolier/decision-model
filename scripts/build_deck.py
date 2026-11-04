@@ -292,28 +292,38 @@ def build(template, out):
     d.divider("1. Jev-style decisions", "A state, a typed question, a calibrated probability per option")
 
     s = d.blank("A Jev-style decision: one forward pass, one output token")
-    textbox(s, X0, Y0, Emu(6300000), Emu(600000), "**Input:** a state and one typed question", size=18, color=INK)
-    code = ('{"state": {"account": {"plan": "eu_strict"}, "policy": "Policy R-7: ...",\n'
-            '           "conversation": [{"role": "user", "content": "Design a lock-free ring buffer ..."}]},\n'
-            ' "question": {"type": "choice",\n'
-            '   "instructions": "Under policy R-7, which route must this request take?",\n'
-            '   "criteria": {"aegis_local": "self-hosted model", "cloud_general": "...",\n'
-            '                "cloud_frontier": "...", "external_expert": "..."}}}')
-    b = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, X0, Emu(2250000), Emu(8000000), Emu(2300000))
+    textbox(s, X0, Y0, Emu(8000000), Emu(500000), "**Request:** a state and typed questions", size=18, color=INK)
+    code = ('{"state": "Customer: I was charged twice for order #1234.",\n'
+            ' "questions": {\n'
+            '   "team": {"type": "choice",\n'
+            '            "instructions": "Which team should handle this ticket?",\n'
+            '            "criteria": {"billing": "payments and invoices",\n'
+            '                         "shipping": "delivery and tracking",\n'
+            '                         "technical": "app or login problems"}},\n'
+            '   "refund": {"type": "noul", "instructions": "Does the customer want a refund?"},\n'
+            '   "urgency": {"type": "score", "instructions": "How urgent is it?",\n'
+            '               "criteria": ["low", "medium", "high"]}}}')
+    b = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, X0, Emu(2150000), Emu(8000000), Emu(2650000))
     b.fill.solid(); b.fill.fore_color.rgb = LIGHT; b.line.fill.background()
     tf = b.text_frame; tf.word_wrap = True
-    p = tf.paragraphs[0]; r = p.add_run(); r.text = code; r.font.size = Pt(12); r.font.name = "Courier New"; r.font.color.rgb = INK
-    textbox(s, X0, Emu(4750000), Emu(8000000), Emu(1500000), [
-        "**Output:** {aegis_local: 0.94, cloud_general: 0.03, cloud_frontier: 0.02, external_expert: 0.01}",
-        "**Three question types:** choice (2–26 named options) · yes/no · score (ordered levels, e.g. 0–4)",
-        "**Requirements:** a probability for every option, calibrated; one forward pass; no generated text"], size=16, color=INK)
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    p = tf.paragraphs[0]; p.alignment = PP_ALIGN.LEFT; r = p.add_run(); r.text = code; r.font.size = Pt(12); r.font.name = "Courier New"; r.font.color.rgb = INK
+    textbox(s, X0, Emu(4950000), Emu(8000000), Emu(500000), "**Response:** a calibrated probability for every option", size=18, color=INK)
+    code2 = ('team    {"billing": 0.95, "shipping": 0.02, "technical": 0.03}\n'
+             'refund  P(yes) = 0.81\n'
+             'urgency {"low": 0.10, "medium": 0.62, "high": 0.28}')
+    b2 = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, X0, Emu(5500000), Emu(8000000), Emu(1150000))
+    b2.fill.solid(); b2.fill.fore_color.rgb = HILITE; b2.line.fill.background()
+    tf2 = b2.text_frame; tf2.word_wrap = True
+    tf2.vertical_anchor = MSO_ANCHOR.MIDDLE
+    p2 = tf2.paragraphs[0]; p2.alignment = PP_ALIGN.LEFT; r2 = p2.add_run(); r2.text = code2; r2.font.size = Pt(13); r2.font.name = "Courier New"; r2.font.color.rgb = INK
     d.box(s, Emu(9000000), Emu(2250000), Emu(5000000), Emu(1150000),
           "Why one pass\nlow latency, cacheable state prefix, deterministic", fill=BLUE, size=16)
     d.box(s, Emu(9000000), Emu(3550000), Emu(5000000), Emu(1150000),
           "Why calibration\np(option) is consumed by downstream policies and thresholds", fill=TEAL, size=16)
     d.box(s, Emu(9000000), Emu(4850000), Emu(5000000), Emu(1150000),
           "Typical uses\nrouting, policy checks, triage, rubric scoring, tool selection", fill=NAVY, size=16)
-    d.note(s, "Example from OpenDecisions' hard tier (llm_router family): the trap answer is external_expert, the policy forces aegis_local.")
+    d.note(s, "Three question types: choice (2–26 named options), yes/no (noul), score (ordered levels). Illustrative probabilities. Each question is one forward pass with one output token; no text is generated.")
 
     s = d.blank("How decisions are scored: OpenDecisions and JevBench")
     d.table(s, [["Metric", "Definition"],
