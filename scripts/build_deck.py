@@ -286,11 +286,7 @@ def build(template, out):
             "Chuang Zhang · Applied Scientist, AI Field Lab · November 2026")
 
     # 2 ------------------------------------------------------------------ agenda
-    d.toc("Agenda", ["1. Jev-style decisions: what and how they are scored",
-                     "2. Three ways to build a decision model: Jeff, strands-decider, ours",
-                     "3. SFT vs RL for this task, and why common RL rewards fail",
-                     "4. Our best recipe, results and ablation studies",
-                     "5. Summary: which designs are effective"])
+    # (no agenda slide: the section dividers carry the structure; the deck is capped at 30 slides)
 
     # ===================================================================== 1
     d.divider("1. Jev-style decisions", "A state, a typed question, a calibrated probability per option")
@@ -630,6 +626,31 @@ def build(template, out):
         "Without RPS, score-question competence is slightly higher but calibration lower (mostly choice).",
         "Keep it: it never hurts; it is a small lever, within seed noise on Gemma."], size=17, color=INK)
 
+    s = d.blank("Ablation: training labels (Qwen3.8-27B labels, soft targets)")
+    textbox(s, X0, Y0, Emu(6600000), Emu(500000), "**1. Original labels only (no Qwen3.8-27B labels), each vs its own baseline**", size=15, color=INK)
+    d.table(s, [
+        ["Model", "Capability", "Intelligence", "Calibration"],
+        ["Qwen3.5-2B", "68.59 → 68.23 (−0.36)", "52.27 → 52.20 (−0.08)", "84.90 → 84.26 (−0.64)"],
+        ["Qwen3.5-9B", "80.23 → 79.45 (−0.79)", "67.67 → 67.12 (−0.55)", "92.80 → 91.78 (−1.02)"],
+        ["Gemma-4-31B-it", "88.09 → 87.86 (−0.23)", "82.99 → 81.80 (−1.19)", "93.19 → 93.91 (+0.72)"]],
+        x=X0, y=Emu(2200000), w=Emu(6600000), h=Emu(1900000), col_w=[2.2, 3, 3, 3], size=13)
+    textbox(s, Emu(7450000), Y0, Emu(6600000), Emu(500000), "**2. Hard labels vs soft labels (Qwen3.5-9B, 1500 steps)**", size=15, color=INK)
+    d.table(s, [
+        ["OpenDecisions", "Zero-shot", "DFL γ=2, soft labels", "One-hot + CE"],
+        ["Capability", "60.6", "78.7", "79.1"],
+        ["Intelligence", "38.0", "69.4", "70.7"],
+        ["Calibration", "83.2", "88.0", "87.6"],
+        ["choice: acc / comp / cal", "65.5 / 52.8 / 87.5", "82.8 / 77.8 / 79.7", "83.5 / 79.1 / 74.9"],
+        ["yes/no: acc / comp / cal", "73.7 / 44.5 / 73.7", "88.6 / 73.7 / 93.4", "88.9 / 74.1 / 93.9"],
+        ["score: acc / comp / cal", "50.9 / 16.6 / 88.5", "77.9 / 56.9 / 90.9", "77.6 / 58.9 / 94.1"]],
+        x=Emu(7450000), y=Emu(2200000), w=Emu(6600000), h=Emu(2700000), col_w=[3.2, 2.4, 2.8, 2.6], size=12,
+        hilite={(4, 2), (6, 3)})
+    textbox(s, X0, Emu(5150000), W, Emu(2000000), [
+        "**Qwen3.8-27B's extra labels help a little, consistently:** removing them costs 0.2–0.8 Capability on all three models — small (within seed noise for each), but the same sign every time.",
+        "**Soft vs hard targets is a wash overall:** one-hot + CE is +0.4 Capability (+1.3 Intelligence) but −4.8 on choice calibration; soft targets calibrate choice questions better, hard targets help score questions.",
+        "**Neither is a major lever** compared with the training data itself (decider mixture → DecisionBank: +12.6 on the 9B) or calibration data (+0.3 to +1.1)."], size=15, color=INK)
+    d.note(s, "Separate runs on a different baseline setup, each compared with its own baseline. Table 2: DFL γ=2 is the soft-label loss of that setup.")
+
     s = d.blank("Ablation: readout heads on Qwen3.5-9B")
     d.line(s, ["400", "800", "1200", "1500"], [
         ("letter (ours)", [76.06, 76.29, 79.59, 79.84]), ("Jeff residual (head lr 1e-4)", [73.31, 76.43, 78.52, 79.15]),
@@ -671,16 +692,18 @@ def build(template, out):
         "**Calibration data:** choice T fitted on hard-like held-out data (+0.3 to +1.1)",
         "**Long schedule for small models** (2B +6.7)",
         "**RPS term:** small but consistent (+0.4 to +1.6 on 9B)",
+        "**Qwen3.8-27B's extra labels:** small but consistent (+0.2 to +0.8 on 2B / 9B / 31B)",
         "**Engineering:** last-token readout, length-grouped batches (2–2.7× faster)"], [
         ("#", "Not effective (within noise)"),
         "Letter biases (drop them); 16 instead of 26 letter slots (identical training)",
+        "Soft vs one-hot targets (9B: 78.7 vs 79.1; soft helps choice calibration)",
         "Jeff's residual correction head",
         "strands-decider's pointer head (on ≤ 26-option benchmarks)",
         "Difficulty-aware temperatures",
         "DecisionBank's hard tier as calibration data",
         "Jeff 1.1's schedule vs ours; 3-seed soup vs the best seed",
         "Resuming a finished run with a learning-rate re-warm (hurts JevBench)",
-        "RL with accuracy rewards (by analysis: destroys calibration)"], size=20)
+        "RL with accuracy rewards (by analysis: destroys calibration)"], size=17)
 
     d.bullets("Takeaways and next steps", [
         ("#", "Takeaways"),
