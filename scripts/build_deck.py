@@ -502,7 +502,6 @@ def build(template, out):
 
     s = d.blank("OpenDecisions leaderboard with our models")
     board = [   # (system, size, Capability, Intelligence, Calibration); Jeff-1.1-Large model card, single pass
-        ("Jeff-1.1-Large + reasoning", "31B", 92.3, 89.1, 95.4),
         ("Jeff-1.1-Large", "31B", 89.0, 83.5, 94.5),
         ("Ours: Gemma-4-31B-it", "31B", 88.7, 83.7, 93.7),
         ("StartLux-Decision v1.1 27B Instant", "27B", 88.5, 85.2, 91.7),
@@ -521,15 +520,14 @@ def build(template, out):
         ("Ours: Qwen3.5-2B", "2B", 68.8, 55.2, 82.3)]
     rows = list(reversed(board))     # a horizontal bar chart lists its first category at the bottom
     cats = [f"{n} ({sz})" for n, sz, *_ in rows]
-    colors = [ORANGE if n.startswith("Ours") else GREY if "reasoning" in n else BLUE for n, *_ in rows]
-    d.bar(s, cats, [("Capability", [c for _, _, c, _, _ in rows])], horizontal=True, vmin=60, vmax=95, legend=False,
+    colors = [ORANGE if n.startswith("Ours") else BLUE for n, *_ in rows]
+    d.bar(s, cats, [("Capability", [c for _, _, c, _, _ in rows])], horizontal=True, vmin=60, vmax=92, legend=False,
           size=12, point_colors=colors, x=X0, y=Y0, w=Emu(8600000), h=Emu(5450000))
     textbox(s, Emu(9450000), Y0, Emu(4600000), Emu(5450000), [
         "**Our Gemma-4-31B-it is 2nd among single-pass systems:** 88.7, 0.3 behind Jeff-1.1-Large (89.0) and just ahead of StartLux 27B (88.5).",
         "Its **Intelligence (83.7) is above Jeff-1.1-Large (83.5)**; the gap is Calibration (93.7 vs 94.5).",
         "**Our 9B (80.9)** is above Jev 1.13 and Jeff-1.1-Qwen-4B, but below StartLux 4B (82.2) and the 12B–27B systems.",
         "**Our 4B (78.4)** is 0.9 behind Jeff-1.1-Qwen-4B (79.3): Intelligence 67.3 vs 68.4, Calibration 89.4 vs 90.2.",
-        "**Reasoning** lifts Jeff-1.1-Large to 92.3 (15% of questions reason, 35 tokens on average) — outside the one-pass setting.",
         "Differences under ~2 points are within noise."], size=15, color=INK)
     d.note(s, "Others: Jeff-1.1-Large model card (huggingface.co/jgeuter/Jeff-1.1-Large), scored with OpenDecisions' score.py, single pass. Ours: Gemma seed 2, 9B and 4B (1500 steps) with the decider-fitted choice T, 2B step 1500 with the hard T; strands-decider measured by us.")
 
@@ -614,7 +612,7 @@ def build(template, out):
         ["Gemma · soup of the 3 seeds (exact LoRA concat)", "87.30", "81.00"]],
         x=X0, y=Y0, w=Emu(8600000), h=Emu(5000000), col_w=[5, 2.4, 2.4], size=15, hilite={(1, 1), (2, 1), (4, 1), (4, 2), (6, 2)})
     textbox(s, Emu(9450000), Y0, Emu(4600000), Emu(5300000), [
-        "**Small models need the long schedule** (2B +6.7, 4B +6.4 from 400 to 1500 steps); 9B and 31B are converged by 800.",
+        "**Small models need longer training:** going from 400 to 1,500 steps adds +6.7 (2B) and +6.4 (4B) OpenDecisions; the 9B and 31B are already converged by 800 steps.",
         "**Never resume a finished run with a re-warm:** same OpenDecisions, −4.5 JevBench.",
         "**Jeff 1.1's schedule ties ours.**",
         "**Seeds alone move OpenDecisions by ~1–1.5.**",
@@ -700,7 +698,7 @@ def build(template, out):
         "**Prompt:** SemIf chat prompt in the model's chat template (Gemma, decider data: bare 74.8 → chat 81.2, with lr 2e-5)",
         "**Base model size:** 2B 68.8 → 4B 78.4 → 9B 80.9 → 31B 88.7",
         "**Calibration data:** choice T fitted on hard-like held-out data (+0.3 to +1.1)",
-        "**Long schedule for small models** (2B +6.7)",
+        "**Train small models longer:** 1,500 instead of 400 steps adds +6.7 (2B) and +6.4 (4B) OpenDecisions",
         "**RPS term:** small but consistent (+0.4 to +1.6 on 9B)",
         "**Qwen3.8-27B's extra labels:** small but consistent (+0.2 to +0.8 on 2B / 9B / 31B)",
         "**Engineering:** last-token readout, length-grouped batches (2–2.7× faster)"], [
