@@ -10,6 +10,8 @@
 # RESUME=checkpoints/<name>/v0-<date>/checkpoint-<n>. Evaluation: scripts/eval_decision_suite.sh on EVAL_STEPS (default
 # "400 800") into outputs/jeff_eval/<name>/checkpoint-<n>/. SKIP_TRAIN=1 only evaluates. With W&B credentials in
 # ~/.netrc, training logs to the run <name> and each evaluation to <name>-eval (scripts/log_eval_wandb.py).
+# JEFF_SWIFT_DATA trains on another converted set (e.g. data/jeff_swift_hard from scripts/make_label_variants.py);
+# evaluation always uses data/jeff_swift.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); cd "$REPO"
@@ -17,7 +19,7 @@ MODEL=$(realpath "$1"); NAME=$2; shift 2
 TEMPLATE=${TEMPLATE:-generic_decision_chat}
 OUT=checkpoints/$NAME
 if [[ -z "${SKIP_TRAIN:-}" ]]; then
-    DECIDER_SWIFT_DATA=$REPO/data/jeff_swift scripts/train_swift_decision.sh "$MODEL" "$OUT" --template "$TEMPLATE" \
+    DECIDER_SWIFT_DATA=${JEFF_SWIFT_DATA:-$REPO/data/jeff_swift} scripts/train_swift_decision.sh "$MODEL" "$OUT" --template "$TEMPLATE" \
         --max_steps 800 --warmup_steps 500 --lr_scheduler_kwargs '{"num_decay_steps": 200, "decay_type": "cosine"}' \
         --eval_steps 100 --save_steps 100 --save_total_limit 100 --save_only_model false \
         ${RESUME:+--resume_from_checkpoint "$RESUME"} "$@"
