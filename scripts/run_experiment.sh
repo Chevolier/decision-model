@@ -5,7 +5,7 @@
 #   scripts/run_experiment.sh /path/to/Qwen3.5-2B qwen35_2b_decision_lora32 [more swift sft arguments]
 #   PER_DEVICE=4 scripts/run_experiment.sh /path/to/gemma-4-31B-it gemma4_31b_decision_lora32
 #
-# Writes output/<name>/ (the run, via the launcher), outputs/opendecisions/<name>{,_zeroshot}/ (score.txt, score.json,
+# Writes checkpoints/<name>/ (the run, via the launcher), outputs/opendecisions/<name>{,_zeroshot}/ (score.txt, score.json,
 # breakdown.txt), outputs/decider_heldout/<name>{,_zeroshot}.{jsonl,log} and outputs/experiments/<name>.txt (the
 # summary). Set SKIP_TRAIN=1 to evaluate an existing run, HELDOUT_BATCH (default 4) for swift infer's batch size, and
 # TEMPLATE (e.g. generic_decision_chat) to train and evaluate with another ms-swift decision template.
@@ -20,9 +20,9 @@ mkdir -p outputs/experiments outputs/decider_heldout
 SUMMARY=outputs/experiments/$NAME.txt
 
 TEMPLATE=${TEMPLATE:-}
-[[ -n "${SKIP_TRAIN:-}" ]] || scripts/train_swift_decision.sh "$MODEL" "output/$NAME" ${TEMPLATE:+--template "$TEMPLATE"} "$@"
-CK=$(grep -oE "last_model_checkpoint: \S+" "output/$NAME/train.log" | tail -1 | awk '{print $2}')
-[[ -d "$CK" ]] || { echo "no checkpoint found in output/$NAME/train.log" >&2; exit 1; }
+[[ -n "${SKIP_TRAIN:-}" ]] || scripts/train_swift_decision.sh "$MODEL" "checkpoints/$NAME" ${TEMPLATE:+--template "$TEMPLATE"} "$@"
+CK=$(grep -oE "last_model_checkpoint: \S+" "checkpoints/$NAME/train.log" | tail -1 | awk '{print $2}')
+[[ -d "$CK" ]] || { echo "no checkpoint found in checkpoints/$NAME/train.log" >&2; exit 1; }
 echo "checkpoint $CK"
 
 scripts/eval_opendecisions.sh --model "$MODEL" --adapters "$CK" --out "outputs/opendecisions/$NAME" \
@@ -43,8 +43,8 @@ wait $a; wait $b
 
 {
     echo "experiment $NAME"; echo "model $MODEL"; echo "template ${TEMPLATE:-generic_decision}"; echo "checkpoint $CK"
-    grep -E "temperature_calibration (done|CV)|base \(pre-training" "output/$NAME/train.log" | sed 's/.*temperature_calibration/temperature_calibration/'
-    grep -oE "\{'train_runtime'[^}]*" "output/$NAME/train.log" | tail -1
+    grep -E "temperature_calibration (done|CV)|base \(pre-training" "checkpoints/$NAME/train.log" | sed 's/.*temperature_calibration/temperature_calibration/'
+    grep -oE "\{'train_runtime'[^}]*" "checkpoints/$NAME/train.log" | tail -1
     for t in "$NAME" "${NAME}_zeroshot"; do
         echo "== OpenDecisions $t"; cat "outputs/opendecisions/$t/score.txt"
         echo "== decider held-out $t: $(grep -oE "\{'acc': [0-9.]+\}" "outputs/decider_heldout/$t.log" | tail -1)"

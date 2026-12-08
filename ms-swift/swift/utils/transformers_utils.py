@@ -187,7 +187,8 @@ def find_all_linears(model, model_arch=None, extra_layers=None, sub_module=None)
         lm_head_name = 'lm_head'
     # 'score', 'classifier': classification model
     # 'v_head': reward model
-    ignore_layers = [lm_head_name, 'score', 'v_head', 'classifier'] + ['lora_A', 'lora_B', 'base_layer']
+    # 'scoring_head': the decision heads (swift/model/decision_head.py), trained in full, never LoRA-wrapped
+    ignore_layers = [lm_head_name, 'score', 'v_head', 'classifier', 'scoring_head'] + ['lora_A', 'lora_B', 'base_layer']
     ignore_linear_cls = [
         'glulinear',  # phi4-mm
         'gemma4clippablelinear',  # gemma4

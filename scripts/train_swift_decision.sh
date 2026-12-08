@@ -2,13 +2,14 @@
 # Train a decision model with ms-swift (generic_decision, letter readout over A..Z) on decider's data, LoRA rank 32,
 # data parallel over every GPU of this host, inside the image (docker/Dockerfile).
 #
-#   scripts/train_swift_decision.sh /path/to/Qwen3.5-9B output/qwen35_9b_decision_lora32 [more swift sft arguments]
+#   scripts/train_swift_decision.sh /path/to/Qwen3.5-9B checkpoints/qwen35_9b_decision_lora32 [more swift sft arguments]
 #
 # Defaults follow Jeff's recipe (Releasing the Inner Jev): 400 steps of about 190 questions, LoRA learning rate 1e-4
 # (the paper's Qwen3.5-4B setting), warm-up to step 250, constant to 300, cosine to zero at 400. Later arguments
 # override earlier ones, so e.g. `--max_steps 800` or `--per_device_train_batch_size 4` can be appended.
 # Environment: NGPU (default all), IMAGE (default strands-decider:latest), MOUNT (default the EFS root),
-# DECIDER_SWIFT_DATA (default data/decider/swift), PER_DEVICE (default 6).
+# DECIDER_SWIFT_DATA (default data/decider/swift), PER_DEVICE (default 6), SWIFT_DECISION_HEAD (letter, the default;
+# jeff: Jeff's residual head; pointer: strands-decider's pointer head) and SWIFT_HEAD_LR (the head's own learning rate).
 # Weights & Biases: on when W&B credentials exist (WANDB_API_KEY, or api.wandb.ai in ~/.netrc); WANDB=0 turns it
 # off. WANDB_PROJECT (default decider), WANDB_ENTITY (default: the key's default entity), WANDB_NAME (default: the
 # output folder's name).
@@ -40,6 +41,7 @@ echo "model $MODEL -> $OUT; $NGPU GPUs x $PER_DEVICE questions x $ACCUM accumula
 
 docker run --rm --gpus all --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
     -v "$MOUNT:$MOUNT" -w "$REPO" -e NPROC_PER_NODE="$NGPU" -e DECIDER_SWIFT_DATA="$DATA" -e USE_HF=1 \
+    -e SWIFT_DECISION_HEAD="${SWIFT_DECISION_HEAD:-letter}" ${SWIFT_HEAD_LR:+-e SWIFT_HEAD_LR="$SWIFT_HEAD_LR"} \
     -e HF_HOME="${HF_HOME:-$MOUNT/hf_cache}" "${WANDB_ARGS[@]}" "$IMAGE" \
     swift sft \
         --model "$MODEL" --model_type generic_decision --task_type decision \

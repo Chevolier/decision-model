@@ -163,7 +163,7 @@ class GenericDecisionChatTemplate(GenericDecisionTemplate):
     reads the option letters at the last token of the generation prompt, as in ``GenericDecisionTemplate``.
     """
 
-    def _swift_encode(self, inputs: StdTemplateInputs):
+    def _render_chat(self, inputs: StdTemplateInputs) -> Tuple[str, Dict[str, Any]]:
         fields = self._decision_fields(inputs)
         options = fields['options']
         if len(options) > self._max_choice_options:
@@ -182,7 +182,43 @@ class GenericDecisionChatTemplate(GenericDecisionTemplate):
         chat_template = getattr(self.tokenizer, 'chat_template', None) or ''
         kwargs = {'enable_thinking': False} if 'enable_thinking' in chat_template else {}
         text = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
-        return [text], [0.], 0
+        return text, payload
+
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        return [self._render_chat(inputs)[0]], [0.], 0
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        encoded = super()._encode(inputs)
+        from swift.model.decision_head import decision_head_type
+        if decision_head_type() == 'pointer':
+            text, payload = self._render_chat(inputs)
+            encoded['decision_meta']['option_spans'] = [self._option_token_spans(encoded['input_ids'], text, payload)]
+        return encoded
+
+    def _option_token_spans(self, input_ids: List[int], text: str, payload: Dict[str, Any]) -> List[Tuple[int, int]]:
+        """Per option, the token span (start, end) whose last token holds the closing brace of the option's JSON object
+        `{"letter": ..., "description": ...}`, the token that has just read the whole option (the pointer head's key)."""
+        enc = self.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+        if list(enc['input_ids']) != list(input_ids):
+            raise ValueError('decision: re-tokenizing the prompt does not reproduce the encoded input_ids, so option '
+                             'positions cannot be located (a truncated or rewritten prompt?).')
+        payload_json = json.dumps(payload, ensure_ascii=False)
+        cursor = text.find(payload_json)
+        if cursor < 0:
+            raise ValueError('decision: the chat template changed the JSON payload; option positions cannot be located.')
+        cursor = text.index('"options": [', cursor)
+        ends = []
+        for option in payload['options']:
+            start = text.index(json.dumps(option, ensure_ascii=False), cursor)
+            cursor = start + len(json.dumps(option, ensure_ascii=False))
+            ends.append(cursor - 1)  # the option's closing brace
+        offsets = enc['offset_mapping']
+        spans, t = [], 0
+        for end in ends:
+            while t < len(offsets) and offsets[t][1] <= end:
+                t += 1
+            spans.append((t, t + 1))
+        return spans
 
 
 register_template(

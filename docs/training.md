@@ -46,7 +46,7 @@ Without `flash-linear-attention`, transformers prints "`chunk_gated_delta_rule` 
 ## Training (8 GPUs, LoRA r32)
 
 ```bash
-scripts/train_swift_decision.sh /home/ec2-user/SageMaker/efs/Models/Qwen3.5-9B output/qwen35_9b_decision_lora32
+scripts/train_swift_decision.sh /home/ec2-user/SageMaker/efs/Models/Qwen3.5-9B checkpoints/qwen35_9b_decision_lora32
 ```
 
 The launcher runs `swift sft` in `strands-decider:latest`. ms-swift starts `torchrun` with `NPROC_PER_NODE` = the number of GPUs (DDP). The recipe follows *Releasing the Inner Jev*:
@@ -68,7 +68,7 @@ The launcher runs `swift sft` in `strands-decider:latest`. ms-swift starts `torc
 
 Any extra argument goes to `swift sft` and overrides the defaults, for example `--max_steps 800`, `--learning_rate 5e-5` or `--lora_rank 64`. `NGPU=4` uses 4 GPUs (the accumulation is recomputed to keep 192 questions per step).
 
-**Outputs** (`output/qwen35_9b_decision_lora32/v0-<date>/`):
+**Outputs** (`checkpoints/qwen35_9b_decision_lora32/v0-<date>/`):
 - `checkpoint-100` … `checkpoint-400`, each with:
   - `adapter_model.safetensors`, `adapter_config.json` (LoRA);
   - `scoring_head.safetensors` (the letter biases);

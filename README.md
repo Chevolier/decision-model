@@ -2,7 +2,7 @@
 
 A Jev-style **decision model**. You give it a state (text, a JSON record or a conversation) and a typed question (choice, yes/no or score). It returns a calibrated probability for every option from **one forward pass and one output token**, so no text is ever generated.
 
-Models are trained with a vendored, modified [ms-swift](https://github.com/modelscope/ms-swift) (`ms-swift/`, decision task `generic_decision`) on [decider](https://github.com/Mapika/decider)'s training mixture, with LoRA and data parallel over all GPUs. They are evaluated on [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) and decider's held-out tasks.
+Models are trained with a vendored, modified [ms-swift](https://github.com/modelscope/ms-swift) (`ms-swift/`, decision task `generic_decision`), with LoRA and data parallel over all GPUs. The current recipe trains on Jeff's DecisionBank-260k ([docs/jeff_data.md](docs/jeff_data.md)) and evaluates on [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions), JevBench public, Jeff's held-out decision sets and knowledge sets. Earlier runs used [decider](https://github.com/Mapika/decider)'s training mixture.
 
 ## How it decides
 
@@ -12,7 +12,7 @@ Every option is written behind a letter (A–Z, at most 26), for all three quest
 p(option) = softmax over the question's options of (log P(letter) + b_kind,slot) / T_kind
 ```
 
-- `b` is a trained bias per letter slot.
+- `b` is a trained bias per letter slot. It barely moves in training, and removing it changes nothing beyond run-to-run noise.
 - `T` is one temperature per question type, fitted after training on held-out data.
 - Yes/no lists false first; score levels are listed lowest first.
 
@@ -20,9 +20,26 @@ Two prompt templates are available:
 - `generic_decision`: a bare layout, `[kind] … [state] … [question] … [options] A) … [decision]:`;
 - `generic_decision_chat`: SemIf's prompt inside the model's chat template, with thinking off.
 
-Details: [docs/model.md](docs/model.md).
+Jeff's residual head and strands-decider's pointer head are available as alternatives (`SWIFT_DECISION_HEAD`). Details: [docs/model.md](docs/model.md).
 
 ## Results
+
+### On Jeff's data (DecisionBank-260k, `generic_decision_chat`, 8× H200)
+
+OpenDecisions Capability with per-type temperatures fitted on val, and with the choice temperature refitted on val's hard-tier questions (hard T):
+
+| Model | Steps | OpenDecisions, val T / hard T | JevBench public (no T) |
+|---|---:|---|---:|
+| Qwen3.5-2B | 1200 | 66.15 / 69.11 | 70.23 |
+| Qwen3.5-4B | 1500 | 77.28 / 77.39; 78.36 with the decider-fitted choice T | 76.85 |
+| Qwen3.5-9B | 1500 | 79.84 / 80.58 | 77.35 |
+| Gemma-4-31B-it | 800 | 87.41 / 87.65 | 83.41 |
+| Gemma-4-31B-it, Jeff 1.1 schedule, best of 3 seeds | 1500 | 87.56 / 88.00; **88.67** with the choice T fitted on decider's unused held-out rows | 81.68 |
+| Gemma-4-31B-it, soup of the 3 seeds | 1500 | 87.30 / 87.79 | 81.38 |
+
+For reference: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. Ablations on Qwen3.5-9B (RPS loss term; letter, Jeff and pointer heads; no letter biases) all land within 1–2 points, about the run-to-run noise. Commands and every result: [docs/jeff_experiments.md](docs/jeff_experiments.md).
+
+### On decider's data
 
 All runs: decider data (192,680 question rows), LoRA r32, 192 questions × 400 steps unless stated, 8× B200.
 
@@ -40,6 +57,18 @@ With the score temperature refitted by RPS (now the training default; [docs/eval
 For reference: Jeff-1.0-Large (Gemma 4 31B) scores 85.1 and Jev 1.13 scores 80.1 (OpenDecisions leaderboard, 2026-10-15).
 
 ## Quick start
+
+On Jeff's data (details in [docs/jeff_experiments.md](docs/jeff_experiments.md)):
+
+```bash
+docker build -f docker/Dockerfile -t strands-decider:latest ms-swift
+scripts/fetch_jeff_data.sh && python3 scripts/jeff_to_swift.py --out data/jeff_swift
+PER_DEVICE=8 EVAL_STEPS="400 800" scripts/run_jeff_experiment.sh /path/to/Qwen3.5-9B jeff_qwen35_9b_chat --group_by_length true
+```
+
+Reports are written to `outputs/jeff_eval/<name>/checkpoint-<n>/report.md`.
+
+On decider's data:
 
 ```bash
 # 1. environment: one Docker image for training and evaluation (it installs ./ms-swift)
@@ -79,15 +108,23 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 | `scripts/swift_decider_plugin.py` | registers the datasets `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` for `swift` |
 | `scripts/train_swift_decision.sh`, `scripts/run_experiment.sh` | training launcher, and train + evaluate end to end |
 | `scripts/predict_swift_decision.py`, `scripts/eval_opendecisions.sh`, `scripts/od_breakdown.py` | OpenDecisions prediction, sharded evaluation and breakdown |
+| `scripts/fetch_jeff_data.sh`, `scripts/make_jeff_val.py`, `scripts/sample_eval_sets.py`, `scripts/make_hard_calibration.py`, `scripts/make_decider_calibration.py`, `scripts/jeff_to_swift.py` | Jeff's data: download, stand-in validation set, evaluation samples, calibration sets (DecisionBank hard tier; decider's unused held-out rows), conversion |
+| `scripts/run_jeff_experiment.sh`, `scripts/eval_decision_suite.sh`, `scripts/predict_decision_sets.py`, `scripts/score_decision_sets.py`, `scripts/log_eval_wandb.py` | train + evaluate on Jeff's data; the evaluation suite, its scorer (four temperature cases) and W&B logging |
+| `scripts/soup_lora.py`, `scripts/compare_temperature_fits.py`, `scripts/calibration_experiments.py` | exact LoRA soup of several runs; temperature-objective comparison; choice-temperature variants and calibration pools |
+| `scripts/predict_strands_decider.py`, `scripts/predict_strands_decider_sets.py` | released strands-decider models, served by their own engine, on OpenDecisions-format items / on every evaluation set |
+| `scripts/build_deck.py` | the summary slide deck (python-pptx, from the AWS template) |
+| `scripts/queue_*.sh`, `scripts/smoke_batch_size.sh` | the experiment queues (with retries) and the batch-size smoke test |
 | `scripts/refit_temperature.py` | refit a trained checkpoint's temperatures from its `decider_val` predictions, e.g. with RPS for score questions |
 | `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |
 | `docker/Dockerfile` | the image (verl + transformers 5.17 + `ms-swift/` + flash-linear-attention) |
 | `tests/` | unit tests |
 | `docs/` | detailed documentation (below) |
-| `data/`, `output/`, `outputs/` | not in git: data, training runs and evaluation results |
+| `data/`, `checkpoints/`, `outputs/` | not in git: data, training checkpoints and evaluation results |
 
 ## Documentation
 
+- [docs/jeff_experiments.md](docs/jeff_experiments.md): running the experiments on Jeff's data by hand (800/1500 steps, RPS ablation, seeds and soup, readout heads), evaluation, temperature cases, queues, results.
+- [docs/jeff_data.md](docs/jeff_data.md): Jeff's training, validation and evaluation data, and how ours differs from the paper's.
 - [docs/training.md](docs/training.md): environment, training recipe and options, W&B, outputs, measured time and memory, notes and limits.
 - [docs/data.md](docs/data.md): building and converting decider's data, conversion rules, per-dataset counts.
 - [docs/evaluation.md](docs/evaluation.md): validation, held-out tasks, OpenDecisions evaluation and its options.

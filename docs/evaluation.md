@@ -7,7 +7,7 @@
 ## decider's held-out tasks
 
 ```bash
-CK=output/qwen35_9b_decision_lora32/v0-<date>/checkpoint-400
+CK=checkpoints/qwen35_9b_decision_lora32/v0-<date>/checkpoint-400
 docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strands-decider:latest \
   swift infer --model $MOUNT/Models/Qwen3.5-9B --model_type generic_decision --adapters $CK \
     --external_plugins scripts/swift_decider_plugin.py --val_dataset decider_heldout --metric acc \
