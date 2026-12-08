@@ -1,4 +1,4 @@
-# Strands-Decider
+# Decision Model
 
 A Jev-style **decision model**. You give it a state (text, a JSON record or a conversation) and a typed question (choice, yes/no or score). It returns a calibrated probability for every option from **one forward pass and one output token**, so no text is ever generated.
 
