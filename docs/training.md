@@ -1,136 +1,96 @@
-# Training with the vendored ms-swift
+# Training on an 8-GPU host
 
-This guide trains a Jev-style decision model (letter readout over up to 26 options, LoRA rank 32, data parallel over every GPU of one host) on decider's mixture, then evaluates it. Data preparation is in [data.md](data.md), evaluation in [evaluation.md](evaluation.md), and the prompt, readout and ms-swift changes in [model.md](model.md).
+This guide trains a decision model on one host with 8 NVIDIA GPUs (H100 / H200; measured on 8× H200 141 GB) and evaluates its checkpoints. The same recipe runs as a SageMaker training job: [sagemaker.md](sagemaker.md). The data is described in [data.md](data.md), the evaluation in [evaluation.md](evaluation.md), and the prompt and readout in [model.md](model.md).
 
 ```
-decider mixture ──► data/decider/swift/*.jsonl ──► swift sft (8 GPUs, LoRA r32) ──► checkpoint (LoRA + scoring head + temperatures)
-                                                                                       └─► OpenDecisions / held-out tasks
+DecisionBank-260k ──jeff_to_swift.py──► data/jeff_swift/{train,val}.jsonl ──► swift sft (8 GPUs, LoRA r32)
+    ──► checkpoint (LoRA + letter biases + temperatures) ──► eval_decision_suite.sh ──► report.md
 ```
 
-## Environment
-
-**Hardware.** One host with 8 NVIDIA GPUs of 80 GB or more (H100 / H200), the NVIDIA driver, Docker and the NVIDIA Container Toolkit. The data build ([data.md](data.md)) needs only a CPU and internet access.
-
-**Paths.** The commands assume the shared EFS at `/home/ec2-user/SageMaker/efs`, with the repository at `$REPO=/home/ec2-user/SageMaker/efs/Projects/Strands-Decider` and the model at `/home/ec2-user/SageMaker/efs/Models/Qwen3.5-9B`. Change `MOUNT=...` for another root.
-
-### Code
-
-Both dependencies are vendored, so nothing needs to be cloned or patched:
-
-- **`ms-swift/`** is upstream [modelscope/ms-swift](https://github.com/modelscope/ms-swift) at commit `5c7f3ae` with our decision-model changes applied ([model.md](model.md#what-was-changed-in-ms-swift)).
-- **`decider/`** is [Mapika/decider](https://github.com/Mapika/decider) 1.10.0 (Apache-2.0), without its `media/` GIFs. It provides the data builders, the teacher data and the Jev mapping used by `decision_records/`.
-
-### Docker image (recommended)
-
-One image for training and evaluation: the verl image + transformers 5.17 + the vendored ms-swift + flash-linear-attention.
+## 1. Environment (once per host)
 
 ```bash
-docker build -f docker/Dockerfile -t strands-decider:latest ms-swift    # rebuild after editing ms-swift
-docker run --rm --gpus all strands-decider:latest python -c "import swift, transformers, fla; print(swift.__version__, transformers.__version__)"
+docker build -f docker/Dockerfile -t decision-model:latest ms-swift      # rebuild after any change in ms-swift/
+scripts/fetch_jeff_data.sh                                              # data/train, data/val, data/eval (1.9 GB)
+python3 scripts/jeff_to_swift.py --out data/jeff_swift                  # ms-swift records: train, val, val_hard, eval/
+python3 scripts/make_decider_calibration.py                             # extra/decider_heldout_rest.jsonl (calibration set)
 ```
 
-### Or a conda environment
+- The image is the verl image plus transformers 5.17, the vendored `ms-swift/` and flash-linear-attention. It holds a copy of `ms-swift/`, so rebuild it after changing that folder.
+- Put OpenDecisions in `data/OpenDecisions/` (its `score.py` scores OpenDecisions and JevBench public).
+- The commands assume the repository and models on a file system mounted at `MOUNT=/home/ec2-user/SageMaker/efs` (base models in `$MOUNT/Models/`). Set `MOUNT` for another root.
+- Weights & Biases is optional: an `api.wandb.ai` entry in `~/.netrc` turns it on (project `decider`), `WANDB=0` turns it off.
 
-This is the environment used for the CPU smoke tests below.
+## 2. Train and evaluate
 
 ```bash
-conda create -y -p $MOUNT/envs/decider python=3.12
-PY=$MOUNT/envs/decider/bin/python
-$PY -m pip install torch torchvision                     # GPU build; CPU: --index-url https://download.pytorch.org/whl/cpu
-$PY -m pip install "transformers==5.17.0" -e ./ms-swift datasets peft accelerate scikit-learn pytest
-$PY -m pip install flash-linear-attention               # GPU only: fast Gated DeltaNet kernels for Qwen3.5
+PER_DEVICE=8 EVAL_STEPS="400 800" scripts/run_jeff_experiment.sh $MOUNT/Models/Qwen3.5-9B jeff_qwen35_9b_chat --group_by_length true
 ```
 
-Without `flash-linear-attention`, transformers prints "`chunk_gated_delta_rule` is falling back to its reference PyTorch implementation". That is correct but much slower. `causal_conv1d` is optional.
+`run_jeff_experiment.sh` trains with `scripts/train_swift_decision.sh`, then evaluates each step in `EVAL_STEPS` with `scripts/eval_decision_suite.sh` into `outputs/jeff_eval/<name>/checkpoint-<n>/report.{md,json}`. Any extra argument goes to `swift sft` and overrides the defaults.
 
-## Training (8 GPUs, LoRA r32)
+| Variable | Meaning |
+|---|---|
+| `PER_DEVICE` | questions per GPU; the gradient accumulation keeps 192 questions per step. Qwen3.5 2B/4B/9B: 8; Gemma-4-31B-it: 4 |
+| `EVAL_STEPS`, `EVAL_BATCH` | checkpoints to evaluate (default `400 800`), evaluation batch (default 16; 4 for Gemma-4-31B-it) |
+| `SKIP_TRAIN=1`, `RESUME=<checkpoint>` | only evaluate; resume training from a checkpoint |
+| `TEMPLATE` | prompt template, default `generic_decision_chat` ([model.md](model.md#prompt-templates)) |
+| `SWIFT_DECISION_HEAD`, `SWIFT_HEAD_LR` | readout head and its own learning rate ([model.md](model.md#readout-heads)) |
+| `IMAGE`, `NGPU`, `WANDB` | image tag, number of GPUs, W&B on/off |
 
-```bash
-scripts/train_swift_decision.sh /home/ec2-user/SageMaker/efs/Models/Qwen3.5-9B checkpoints/qwen35_9b_decision_lora32
-```
-
-The launcher runs `swift sft` in `strands-decider:latest`. ms-swift starts `torchrun` with `NPROC_PER_NODE` = the number of GPUs (DDP). The recipe follows *Releasing the Inner Jev*:
+### The recipe
 
 | Setting | Value |
 |---|---|
-| Model | `--model_type generic_decision --task_type decision` (letter readout, A–Z) |
-| Data | `--dataset decider_train --val_dataset decider_val` (plugin `scripts/swift_decider_plugin.py`) |
-| Loss | `--loss_type distill_rps`: cross-entropy over each question's options against its target distribution, + 0.5 × RPS on score questions |
-| LoRA | rank 32, alpha 64, dropout 0, `--target_modules all-linear`. For Qwen3.5 this means q/k/v/o, gate/up/down and the Gated DeltaNet projections `in_proj_qkv/z/a/b`, `out_proj`; it does **not** include `lm_head`. The 54 letter biases train jointly |
-| Batch | 6 questions × 8 GPUs × 4 accumulation = **192 questions per step** (`PER_DEVICE=3` doubles the accumulation for 80 GB GPUs) |
-| Steps and schedule | `--max_steps 400`, lr 1e-4, `warmup_stable_decay`: warm-up to step 250, constant to 300, cosine to 0 at 400 |
+| Model | `--model_type generic_decision --task_type decision`: the letter readout over A–Z |
+| Data | `--dataset decider_train --val_dataset decider_val` (registered by `scripts/swift_decider_plugin.py`; `run_jeff_experiment.sh` points them at `data/jeff_swift`, `JEFF_SWIFT_DATA` at another converted set) |
+| Loss | `distill_rps`: cross-entropy against each question's target distribution, + 0.5 × the ranked probability score on score questions ([evaluation.md](evaluation.md#training-loss)) |
+| LoRA | rank 32, alpha 64, dropout 0, `all-linear` (not `lm_head`); the letter biases train jointly |
+| Batch | 192 questions per step |
+| Schedule | 800 steps, lr 1e-4, warm-up to 500, constant to 600, cosine to 0 at 800 |
 | Length | `--max_length 8192 --truncation_strategy delete` |
-| Precision | bf16 weights, gradient checkpointing |
-| Evaluation and saving | validation every 100 steps; checkpoints every 100 steps (`--save_total_limit 5`) |
-| Temperatures | ms-swift's `temperature_calibration` callback fits a global and a per-kind temperature on `decider_val` after training (2-fold cross-validated report) and writes them to `scoring_head.json`. The global, choice and yes/no temperatures minimise the Brier score; the score temperature minimises the ranked probability score (`SWIFT_CALIBRATION_SCORE_LOSS=rps`, the default; Exp1–Exp5 were trained before this default and refitted with `scripts/refit_temperature.py`) |
+| Precision | bf16, gradient checkpointing |
+| Checkpoints | every 100 steps, all kept with optimizer state, in `checkpoints/<name>/v0-<date>/checkpoint-<n>` |
+| Temperatures | after training, ms-swift fits one temperature per question type on val (Brier; RPS for score) and writes them into `scoring_head.json` |
 
-**Weights & Biases.** The launcher adds `--report_to wandb` when W&B credentials exist (`WANDB_API_KEY`, or an `api.wandb.ai` entry in `~/.netrc`, which is mounted read-only into the container). It logs to project `decider` (`WANDB_PROJECT`), run name = the output folder (`WANDB_NAME`), and the key's default entity unless `WANDB_ENTITY` is set. `WANDB=0` turns it off.
+### Gemma-4-31B-it (the runs behind the best results)
 
-Any extra argument goes to `swift sft` and overrides the defaults, for example `--max_steps 800`, `--learning_rate 5e-5` or `--lora_rank 64`. `NGPU=4` uses 4 GPUs (the accumulation is recomputed to keep 192 questions per step).
-
-**Outputs** (`checkpoints/qwen35_9b_decision_lora32/v0-<date>/`):
-- `checkpoint-100` … `checkpoint-400`, each with:
-  - `adapter_model.safetensors`, `adapter_config.json` (LoRA);
-  - `scoring_head.safetensors` (the letter biases);
-  - `scoring_head.json` (letter ids, ranges and the fitted temperatures, in the last checkpoint);
-- `logging.jsonl` (loss, accuracy, lr, eval_loss, eval_acc), `args.json`, and `train.log` in the output folder.
-
-The end of the log shows the calibration, for example (format from the CPU smoke test):
-
-```
-temperature_calibration: base metrics (pre-training, n=...): accuracy=..., ece=..., brier=..., nll=...
-temperature_calibration done (loss=brier, head_T=...): noul: T=... ; choice: T=... ; score: T=...
-temperature_calibration: base (pre-training) vs tuned (out-of-fold): accuracy a -> b, ece c -> d, ...
-```
-
-**Memory and time** (measured on 8× B200, 183 GB each, 400 steps × 192 questions):
-
-| Model | Questions per GPU × accumulation | Time | Peak GPU memory |
-|---|---|---:|---:|
-| Qwen3.5-2B | 12 × 2 | 34 min | 155 GiB |
-| Qwen3.5-9B | 12 × 2 | 1 h 23 min | about 166 GB |
-| Gemma-4-31B-it | 4 × 6 | 3 h 10 min | 165 GiB |
-
-These runs predate the last-token readout ([model.md](model.md#what-was-changed-in-ms-swift)). Their memory was dominated by full-vocabulary logits at every position (248k columns for Qwen3.5, 262k for Gemma 4) and every layer's hidden states, not by the weights (4–62 GB). The head now computes logits only at the readout positions, so larger `PER_DEVICE` values should fit; they have not been re-measured yet. On smaller GPUs lower `PER_DEVICE`; the launcher recomputes the accumulation to keep 192 questions per step.
-
-### CPU smoke test
-
-The same flags, scaled down, on Qwen3.5-0.8B:
+Gemma 4 loads with its vision tower, so LoRA is restricted to the language model. Jeff 1.1's schedule is 1500 steps, warm-up 250, constant, cosine over the last 100:
 
 ```bash
-DECIDER_SWIFT_DATA=/tmp/swift_smoke USE_HF=1 CUDA_VISIBLE_DEVICES="" swift sft \
-  --model $MOUNT/Models/Qwen3.5-0.8B --model_type generic_decision --task_type decision \
-  --external_plugins scripts/swift_decider_plugin.py --dataset decider_train#64 --val_dataset decider_val#48 \
-  --loss_type distill_rps --tuner_type lora --lora_rank 32 --lora_alpha 64 --target_modules all-linear \
-  --torch_dtype float32 --per_device_train_batch_size 4 --gradient_accumulation_steps 2 --max_steps 6 \
-  --learning_rate 1e-4 --lr_scheduler_type warmup_stable_decay --warmup_steps 2 \
-  --lr_scheduler_kwargs '{"num_decay_steps": 2, "decay_type": "cosine"}' --max_length 1024 \
-  --eval_steps 6 --save_steps 6 --output_dir /tmp/swift_smoke/out
+G31=$MOUNT/Models/gemma-4-31B-it
+GEMMA_REGEX='^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'
+J11=(--max_steps 1500 --warmup_steps 250 --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}'
+     --learning_rate 2e-5 --target_regex "$GEMMA_REGEX" --group_by_length true)
+
+# the best checkpoint: cross-entropy only (no RPS term), evaluated at step 800
+PER_DEVICE=4 EVAL_BATCH=4 EVAL_STEPS="400 800 1200 1500" \
+    scripts/run_jeff_experiment.sh $G31 jeff_gemma4_31b_j11_ce "${J11[@]}" --loss_type scoring
+# the main recipe (distill_rps), three seeds
+for seed in 0 1 2; do
+    PER_DEVICE=4 EVAL_BATCH=4 EVAL_STEPS=1500 scripts/run_jeff_experiment.sh $G31 jeff_gemma4_31b_j11_s$seed "${J11[@]}" --seed $seed
+done
 ```
 
-What it confirmed:
-- The data loaded and fanned out to 2,334 question rows; the letter prompts rendered as shown above.
-- The learning rate followed warm-up, hold and decay.
-- Validation accuracy went from 0.19 to 0.65.
-- The temperature fit ran, and `scoring_head.json` was written into the checkpoint.
-- `swift infer --metric acc` and the OpenDecisions predictor loaded the checkpoint.
+About 5.5 hours per run on 8× H200, evaluation included. `scripts/soup_lora.py` averages the LoRA updates of several runs exactly (it concatenates the adapters); the soup of the three seeds was not better than the best seed.
 
-The smoke data came from decider's teacher-written questions, before the full mixture was ready.
+For Qwen3.5 (2B, 4B, 9B) the 1500-step schedule is `--max_steps 1500 --warmup_steps 940 --lr_scheduler_kwargs '{"num_decay_steps": 375, "decay_type": "cosine"}'` at lr 1e-4.
 
-## Everything in one command
+## 3. Outputs, time and memory
 
-`scripts/run_experiment.sh MODEL NAME [swift sft arguments]` trains with the launcher and then evaluates the trained checkpoint and the zero-shot base model on OpenDecisions and on decider's held-out tasks. It writes a summary to `outputs/experiments/NAME.txt`. For example:
+Each checkpoint holds `adapter_model.safetensors` and `adapter_config.json` (LoRA), `scoring_head.safetensors` (the letter biases) and `scoring_head.json` (letter ids, head type, and, in the last checkpoint, the fitted temperatures). The run folder also has `logging.jsonl`, `args.json` and `train.log`.
 
-```bash
-PER_DEVICE=12 scripts/run_experiment.sh $MOUNT/Models/Qwen3.5-2B qwen35_2b_decision_lora32
-PER_DEVICE=4 scripts/run_experiment.sh $MOUNT/Models/gemma-4-31B-it gemma4_31b_decision_lora32 \
-    --target_regex "^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$"
-```
+| Model | Questions per GPU | Time per step (8× H200) |
+|---|---:|---:|
+| Qwen3.5-2B | 8 | 2.5 s |
+| Qwen3.5-9B | 8 | 4.1 s |
+| Gemma-4-31B-it | 4 | 9.5 s |
 
-Gemma 4 loads with its vision tower, so restrict LoRA to the language model with `--target_regex`. Otherwise `all-linear` would also adapt vision modules that never run on text. Add `TEMPLATE=generic_decision_chat` to train and evaluate with the chat-template prompt.
+The head computes logits only at the readout position (`logits_to_keep`), so memory is dominated by the weights and activations, not by the 262k-column vocabulary.
 
-## Notes and limits
+## Notes
 
-- **26 options at most** for every kind (A–Z). Wider label sets are subsampled in the training data, and requests with more than 26 options are refused at inference.
-- **The prompt template is part of the model.** A model trained with `generic_decision` (bare) or `generic_decision_chat` must be evaluated with the same template (`--template`); see [model.md](model.md#prompt-templates).
-- **Hard labels.** decider's labels are one-hot, except where its teachers wrote soft labels. To add soft targets (the four annotator-vote sets, teacher distillation), give a question `"gold"` as a full distribution over its options. `distill_rps` already treats targets as distributions.
+- **The prompt template is part of the model.** Evaluate and serve a checkpoint with the template it was trained with; the evaluation and the SageMaker server read it from the checkpoint's `args.json`.
+- **26 options at most** (A–Z). Wider training questions are subsampled; at inference, wider choice questions are answered in groups of at most 26 plus a final question over the group winners (`scripts/predict_decision_sets.py`).
+- **Files written by the containers are owned by root.** Copy checkpoints between hosts with `sudo rsync`.
+- **Do not edit a bash script while a run executes it** (`run_jeff_experiment.sh`, `train_swift_decision.sh`, `eval_decision_suite.sh`): bash reads scripts while running them. Python scripts are safe to edit.

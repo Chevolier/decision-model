@@ -10,7 +10,7 @@
 # RESUME=checkpoints/<name>/v0-<date>/checkpoint-<n>. Evaluation: scripts/eval_decision_suite.sh on EVAL_STEPS (default
 # "400 800") into outputs/jeff_eval/<name>/checkpoint-<n>/. SKIP_TRAIN=1 only evaluates. With W&B credentials in
 # ~/.netrc, training logs to the run <name> and each evaluation to <name>-eval (scripts/log_eval_wandb.py).
-# JEFF_SWIFT_DATA trains on another converted set (e.g. data/jeff_swift_hard from scripts/make_label_variants.py);
+# JEFF_SWIFT_DATA trains on another converted set (e.g. a relabelled copy of data/jeff_swift);
 # evaluation always uses data/jeff_swift.
 set -euo pipefail
 
@@ -34,7 +34,7 @@ for step in ${EVAL_STEPS:-400 800}; do
     if [[ "${WANDB:-1}" != 0 && -f "$HOME/.netrc" ]] && grep -qs "machine api.wandb.ai" "$HOME/.netrc"; then
         docker run --rm -v "${MOUNT:-/home/ec2-user/SageMaker/efs}:${MOUNT:-/home/ec2-user/SageMaker/efs}" -w "$REPO" \
             -v "$HOME/.netrc:/root/.netrc:ro" -e WANDB_PROJECT="${WANDB_PROJECT:-decider}" \
-            ${WANDB_ENTITY:+-e WANDB_ENTITY="$WANDB_ENTITY"} "${IMAGE:-strands-decider:latest}" \
+            ${WANDB_ENTITY:+-e WANDB_ENTITY="$WANDB_ENTITY"} "${IMAGE:-decision-model:latest}" \
             python -I scripts/log_eval_wandb.py --report "outputs/jeff_eval/$NAME/checkpoint-$step/report.json" \
                 --name "$NAME" --step "$step" || echo "W&B logging of checkpoint-$step failed" >&2
     fi

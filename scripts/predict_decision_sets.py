@@ -10,10 +10,11 @@ converted with `jev_item_to_record`). Shard i of n takes every n-th row. For eac
 distribution, absent when unknown), and `probs` are the served probabilities (trained bias and the checkpoint's
 temperatures from scoring_head.json).
 
-With a 16-slot head (SWIFT_DECISION_HEAD=letter16, set by eval_decision_suite.sh from the adapter) a choice question
-with more than 16 options is answered as Jeff does: the options are split into groups of at most 16, as equal in size
+With a letter head (SWIFT_DECISION_HEAD=letter, A..Z, or letter16, A..P; set by eval_decision_suite.sh from the adapter)
+a choice question with more than 26 (16) options is answered as Jeff does: the options are split into groups of at most 16, as equal in size
 as possible (17 -> 9 + 8), each group is answered, then one final question over the group winners; option i in group
-g gets P_final(g's winner) * P_group(i).
+g gets P_final(g's winner) * P_group(i). Inference runs in chunks; a chunk that runs out of GPU memory is redone one
+question at a time, and a question that does not fit alone is left out of the output (unanswered) and counted in the log.
 """
 from __future__ import annotations
 
@@ -92,6 +93,28 @@ def infer_wide(engine, request_config, inputs: list[dict], max_options: int | No
     return result
 
 
+def infer_safe(engine, request_config, inputs: list[dict], max_options: int | None, batch_size: int, torch,
+               chunk_batches: int = 8) -> list[list[float] | None]:
+    """infer_wide over chunks of the inputs; a chunk that runs out of GPU memory is redone one input at a time, and an
+    input that does not fit alone gets None (unanswered) instead of stopping the shard."""
+    out: list[list[float] | None] = []
+    size = batch_size * chunk_batches
+    for i in range(0, len(inputs), size):
+        chunk = inputs[i:i + size]
+        try:
+            out += infer_wide(engine, request_config, chunk, max_options)
+            continue
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+        for inp in chunk:
+            try:
+                out += infer_wide(engine, request_config, [inp], max_options)
+            except torch.cuda.OutOfMemoryError:
+                torch.cuda.empty_cache()
+                out.append(None)
+    return out
+
+
 def main() -> None:
     import torch
     from swift.dataset.preprocessor.decision import GenericDecisionPreprocessor
@@ -112,7 +135,8 @@ def main() -> None:
                                 adapters=[a.adapters] if a.adapters else None, torch_dtype=torch.bfloat16,
                                 max_batch_size=a.batch_size, template_type=a.template)
     preprocessor = GenericDecisionPreprocessor()
-    max_options = 16 if os.environ.get("SWIFT_DECISION_HEAD", "letter") == "letter16" else None
+    # the letter heads read A..P (letter16) or A..Z (letter): wider questions are answered in groups
+    max_options = {"letter16": 16, "letter": 26}.get(os.environ.get("SWIFT_DECISION_HEAD", "letter"))
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     for path in a.sets:
@@ -126,13 +150,18 @@ def main() -> None:
             inp.pop("target_probs", None)
             converted.append((row, record, keys))
             inputs.append(inp)
-        all_probs = infer_wide(engine, RequestConfig(), inputs, max_options)
+        all_probs = infer_safe(engine, RequestConfig(), inputs, max_options, a.batch_size, torch)
+        skipped = 0
         with open(out_dir / f"{name}.shard{a.shard}.jsonl", "w", encoding="utf-8") as out:
             for (row, record, keys), probs in zip(converted, all_probs):
+                if probs is None:            # did not fit in GPU memory even alone: left unanswered
+                    skipped += 1
+                    continue
                 q = record["questions"][0]
                 out.write(json.dumps({"id": row["id"], "task": record.get("task", ""), "kind": q["kind"], "keys": keys,
                                       "gold": q.get("gold"), "probs": probs}) + "\n")
-        print(f"{name}: {len(converted)} predictions", flush=True)
+        print(f"{name}: {len(converted) - skipped} predictions" + (f", {skipped} skipped (out of memory)" if skipped else ""),
+              flush=True)
 
 
 if __name__ == "__main__":

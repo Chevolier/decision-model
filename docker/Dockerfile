@@ -3,7 +3,7 @@
 # flash-linear-attention (the fast Gated DeltaNet kernels of Qwen3.5). Build it from the repository root, with ms-swift
 # as the build context, and rebuild after changing ms-swift (the image holds a copy of it):
 #
-#   docker build -f docker/Dockerfile -t strands-decider:latest ms-swift
+#   docker build -f docker/Dockerfile -t decision-model:latest ms-swift
 FROM verlai/verl:vllm018.dev1
 COPY . /opt/ms-swift
 RUN pip install --no-cache-dir -e /opt/ms-swift \

@@ -1,7 +1,7 @@
 """The letter head's last-token path (lm_head only at the readout positions) against the full-sequence path.
 
 Needs torch, transformers and the vendored ms-swift on the path, e.g. in the image:
-    docker run --rm -v $PWD:$PWD -w $PWD -e PYTHONPATH=$PWD/ms-swift strands-decider:latest python -m pytest -q tests
+    docker run --rm -v $PWD:$PWD -w $PWD -e PYTHONPATH=$PWD/ms-swift decision-model:latest python -m pytest -q tests
 """
 import pytest
 

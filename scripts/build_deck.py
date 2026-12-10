@@ -1,6 +1,6 @@
-"""Build the Strands-Decider summary deck from the AWS template (python-pptx).
+"""Build the Decision Model summary deck from the AWS template (python-pptx).
 
-    python3 scripts/build_deck.py --template /path/to/template.pptx --out outputs/ppt/strands_decider_summary.pptx
+    python3 scripts/build_deck.py --template /path/to/template.pptx --out outputs/ppt/decision_model_summary.pptx
 """
 import argparse
 import copy
@@ -281,7 +281,7 @@ def build(template, out):
     d = Deck(template)
 
     # 1 ------------------------------------------------------------------ title
-    d.title("Strands-Decider: calibrated one-pass decision models",
+    d.title("Decision Model: calibrated one-pass decision models",
             "Jev-style decisions with Qwen3.5 and Gemma 4: designs, SFT vs RL, results and ablations",
             "Chuang Zhang · Applied Scientist, AI Field Lab · November 2026")
 
@@ -347,7 +347,7 @@ def build(template, out):
 
     s = d.blank("Three designs side by side")
     d.table(s, [
-        ["", "Jeff (Geuter et al., 2026)", "strands-decider (strands-labs)", "Ours (Strands-Decider)"],
+        ["", "Jeff (Geuter et al., 2026)", "strands-decider (strands-labs)", "Ours (Decision Model)"],
         ["Base model", "Gemma 4 31B / Qwen 27B / 4B", "Qwen3.5-2B-Base, Gemma 4 E2B–26B", "Qwen3.5-2B / 4B / 9B, Gemma-4-31B-it"],
         ["Prompt", "SemIf chat prompt: JSON {evidence, criterion, options} with letters", "own plain-text layout, numbered option lines", "SemIf chat prompt (same as Jeff), thinking off"],
         ["Readout", "letter logits W₀h + learned residual A·std(h) + b", "pointer: q(last token) · k(option's last token)", "log P(letter) + bias per (type, slot)"],

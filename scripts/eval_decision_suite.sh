@@ -9,7 +9,8 @@
 # One container per GPU runs scripts/predict_decision_sets.py on its shard of every set (one model load), then
 # scripts/score_decision_sets.py writes report.md and report.json. Environment: IMAGE, MOUNT (as in training),
 # GPU_IDS (default 0..gpus-1), SETS (default val.jsonl, val_hard.jsonl and extra/*.jsonl when they exist, and every
-# eval/*.jsonl; extra/ holds calibration sets such as decider_heldout_rest.jsonl).
+# eval/*.jsonl; extra/ holds calibration sets such as decider_heldout_rest.jsonl), SKIP_SCORE=1 (only predict, for sets
+# scored elsewhere, e.g. DecisionPivot).
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,7 +23,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 [[ -n "$MODEL" && -n "$OUT" ]] || { sed -n '2,11p' "$0"; exit 1; }
-IMAGE=${IMAGE:-strands-decider:latest}
+IMAGE=${IMAGE:-decision-model:latest}
 MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
 MODEL=$(realpath "$MODEL"); [[ -n "$ADAPTERS" ]] && ADAPTERS=$(realpath "$ADAPTERS"); mkdir -p "$OUT/preds"; OUT=$(realpath "$OUT")
 DATA=$REPO/data/jeff_swift
@@ -33,14 +34,18 @@ rm -f "$OUT"/preds/*.jsonl
 HEAD=$( [[ -n "$ADAPTERS" ]] && grep -o '"head_type": *"[a-z0-9_]*"' "$ADAPTERS/scoring_head.json" 2>/dev/null | grep -o '[a-z0-9_]*"$' | tr -d '"' || true)
 HEAD=${HEAD:-letter}
 
+# the model and adapter may live outside MOUNT (e.g. a copy on local NVMe, which loads much faster than EFS)
+VOLS=(-v "$MOUNT:$MOUNT")
+for p in "$MODEL" ${ADAPTERS:+"$ADAPTERS"}; do [[ "$p" == "$MOUNT"* ]] || VOLS+=(-v "$p:$p"); done
+
 PREFIX="suite_eval_$$"
 cleanup() { docker ps -aq --filter "name=$PREFIX" | xargs -r docker rm -f >/dev/null; }
 trap cleanup EXIT
 echo "evaluate ${ADAPTERS:-$MODEL (zero-shot)} ($HEAD head) on ${#SETS[@]} sets, ${#GPUS[@]} GPUs -> $OUT"
 ids=()
 for ((i = 0; i < ${#GPUS[@]}; i++)); do
-    ids+=("$(docker run -d --name "${PREFIX}_$i" --gpus "device=${GPUS[$i]}" --ipc=host -v "$MOUNT:$MOUNT" -w "$REPO" \
-        -e USE_HF=1 -e SWIFT_DECISION_HEAD="$HEAD" "$IMAGE" bash -c "python -I scripts/predict_decision_sets.py --model $MODEL ${ADAPTERS:+--adapters $ADAPTERS} \
+    ids+=("$(docker run -d --name "${PREFIX}_$i" --gpus "device=${GPUS[$i]}" --ipc=host "${VOLS[@]}" -w "$REPO" \
+        -e USE_HF=1 -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True -e SWIFT_DECISION_HEAD="$HEAD" "$IMAGE" bash -c "python -I scripts/predict_decision_sets.py --model $MODEL ${ADAPTERS:+--adapters $ADAPTERS} \
             ${TEMPLATE:+--template $TEMPLATE} --batch-size $BATCH --sets ${SETS[*]} --out-dir $OUT/preds \
             --shard $i --num-shards ${#GPUS[@]} > $OUT/preds/log_$i.txt 2>&1")")
 done
@@ -50,5 +55,6 @@ for ((i = 0; i < ${#ids[@]}; i++)); do
     [[ "$code" == 0 ]] || { echo "shard $i failed (exit $code); see $OUT/preds/log_$i.txt" >&2; failed=1; }
 done
 [[ $failed == 0 ]] || exit 1
-docker run --rm -v "$MOUNT:$MOUNT" -w "$REPO" "$IMAGE" \
+[[ "${SKIP_SCORE:-0}" == 1 ]] && { echo "predictions in $OUT/preds (SKIP_SCORE=1)"; exit 0; }
+docker run --rm "${VOLS[@]}" -w "$REPO" "$IMAGE" \
     python -I scripts/score_decision_sets.py --pred-dir "$OUT/preds" ${ADAPTERS:+--checkpoint "$ADAPTERS"} --out "$OUT"

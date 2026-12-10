@@ -2,7 +2,7 @@
 
 本手册说明如何在 Amazon SageMaker 上用 **training job** 训练 decision model（本仓库的 ms-swift 配方），把训练好的 checkpoint 部署成 **real-time endpoint**，以及如何测试。所有命令都在仓库根目录执行，都已实际跑通（2026-12-09/10，Qwen3.5-2B）。
 
-- 训练配方、数据、指标的背景见 [training.md](training.md)、[jeff_data.md](jeff_data.md)、[metrics.md](metrics.md)；本手册只讲 SageMaker 上怎么跑。
+- 训练配方、数据、指标的背景见 [training.md](training.md)、[data.md](data.md)、[evaluation.md](evaluation.md)；本手册只讲 SageMaker 上怎么跑。
 - 代码都在 `sagemaker/`，一个镜像同时用于训练和推理。
 
 ## 0. 一页速览
@@ -10,7 +10,7 @@
 ```
 DecisionBank ──jeff_to_swift.py──► train.jsonl / val.jsonl ──► S3 (data/jeff_swift/)
 Qwen3.5-2B (HF) ─────────────────────────────────────────────► S3 (models/Qwen3.5-2B/)
-docker/Dockerfile + sagemaker/Dockerfile ──build_and_push.sh──► ECR strands-decider-sagemaker:<tag>（各 region 一份）
+docker/Dockerfile + sagemaker/Dockerfile ──build_and_push.sh──► ECR decision-model-sagemaker:<tag>（各 region 一份）
 
 submit_training_job.py ──► SageMaker training job（8 GPU DDP, swift sft）
         └─► S3 jobs/<job>/checkpoints/run/checkpoint-<n>/   （训练中持续同步）
@@ -22,7 +22,7 @@ test_endpoint.py   ──► 示例请求 / 错误请求 / val 准确率 / 延�
 
 | 文件 | 作用 |
 |---|---|
-| `sagemaker/Dockerfile` | 在 `strands-decider:latest`（docker/Dockerfile）之上加入数据插件、记录转换代码、训练入口和推理服务 |
+| `sagemaker/Dockerfile` | 在 `decision-model:latest`（docker/Dockerfile）之上加入数据插件、记录转换代码、训练入口和推理服务 |
 | `sagemaker/entry.sh` | 镜像 ENTRYPOINT：`serve` → 推理服务；其他参数 → 训练 |
 | `sagemaker/train_entry.sh` | 训练入口：映射输入 channel，跑 `swift sft`，自动断点续训，导出最终模型 |
 | `sagemaker/serve.py` | 推理服务（FastAPI，`GET /ping`、`POST /invocations`，端口 8080） |
@@ -48,7 +48,7 @@ export SAGEMAKER_ROLE_ARN=<上面查到的 ARN>     # submit_training_job.py 和
 |---|---|
 | 训练数据 | `s3://sagemaker-us-east-1-<ACCOUNT_ID>/decision-model/data/jeff_swift/`（us-east-2 同路径也有一份） |
 | 基座模型 | `s3://sagemaker-us-east-1-<ACCOUNT_ID>/decision-model/models/Qwen3.5-2B/`（us-east-2 同路径也有） |
-| 镜像 | `<ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com/strands-decider-sagemaker:v2`（us-east-2 同名）。`v1` 只有训练部分，`*-oci` tag 是中间产物 |
+| 镜像 | `<ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com/strands-decider-sagemaker:v2`（us-east-2 同名；这是项目改名前推送的 ECR 仓库，`build_and_push.sh` 现在默认推到 `decision-model-sagemaker`，下文命令里的 `decision-model-sagemaker:v2` 需要先用它重新构建，或者直接用这个旧镜像）。`v1` 只有训练部分，`*-oci` tag 是中间产物 |
 | 训练 job | `decision-qwen35-2b-p4de-20261209-150420`（us-east-1，ml.p4de.24xlarge，Completed） |
 | checkpoint | `s3://sagemaker-us-east-1-<ACCOUNT_ID>/decision-model/jobs/decision-qwen35-2b-p4de-20261209-150420/checkpoints/run/checkpoint-{100..800}/` |
 | 最终模型包 | `…/jobs/decision-qwen35-2b-p4de-20261209-150420/output/model.tar.gz` |
@@ -100,7 +100,7 @@ DOCKER="sudo docker" sagemaker/build_and_push.sh v3          # 默认推到 us-e
 DOCKER="sudo docker" SKIP_BASE=1 sagemaker/build_and_push.sh v3   # 只改了 sagemaker/ 等上层文件时，跳过底层镜像
 ```
 
-- 底层镜像 `strands-decider:latest` 来自 `docker/Dockerfile`（verl + transformers 5.17 + ms-swift + flash-linear-attention + tilelang），上层是 `sagemaker/Dockerfile`。总共约 45 GB，第一次 push 每个 region 要 10 多分钟；之后只推变化的层，很快。
+- 底层镜像 `decision-model:latest` 来自 `docker/Dockerfile`（verl + transformers 5.17 + ms-swift + flash-linear-attention + tilelang），上层是 `sagemaker/Dockerfile`。总共约 45 GB，第一次 push 每个 region 要 10 多分钟；之后只推变化的层，很快。
 - **manifest 格式坑**：这台机器的 Docker 用 containerd image store，push 出去的是 OCI image index（带 attestation）。training job 能用，但 **CreateModel（endpoint）会报 `Unsupported manifest media type`**。脚本的做法是先推 `<tag>-oci`，再用 skopeo 以 Docker v2 schema 2 格式写出 `<tag>`（只改 manifest，几秒钟）。**训练和部署都用不带 `-oci` 的 tag。** 输出里应看到 `(application/vnd.docker.distribution.manifest.v2+json)`。
 - 建议用 git commit 做 tag（不传 tag 时脚本自动用 `git rev-parse --short HEAD`，有未提交改动时加 `-dirty`）。
 
@@ -112,7 +112,7 @@ DOCKER="sudo docker" SKIP_BASE=1 sagemaker/build_and_push.sh v3   # 只改了 sa
 
 ```bash
 python sagemaker/submit_training_job.py \
-    --image "{account}.dkr.ecr.{region}.amazonaws.com/strands-decider-sagemaker:v2" \
+    --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v2" \
     --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/Qwen3.5-2B/" \
     --data-s3 "s3://sagemaker-{region}-{account}/decision-model/data/jeff_swift/" \
     --instance-type us-east-1/ml.p5.48xlarge:16,us-east-1/ml.p5en.48xlarge:16,us-east-1/ml.p4de.24xlarge:16,us-east-1/ml.p4d.24xlarge:4,us-east-1/ml.g5.48xlarge:4,us-east-2/ml.g6e.12xlarge:8 \
@@ -190,7 +190,7 @@ job `decision-qwen35-2b-p4de-20261209-150420`，8×A100 80G，每卡 8 题 × �
 
 ```bash
 python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
-    --image "{account}.dkr.ecr.{region}.amazonaws.com/strands-decider-sagemaker:v2" \
+    --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v2" \
     --checkpoint-s3 s3://sagemaker-{region}-{account}/decision-model/jobs/decision-qwen35-2b-p4de-20261209-150420/checkpoints/run/checkpoint-800/ \
     --base-model-s3 s3://sagemaker-{region}-{account}/decision-model/models/Qwen3.5-2B/ \
     --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
@@ -313,7 +313,7 @@ shuf -n 400 data/jeff_swift/train.jsonl > /tmp/smtest/data/train.jsonl; head -64
 sudo docker run --rm --gpus all --ipc=host -v /tmp/smtest/data:/opt/ml/input/data/train:ro \
     -v ~/models/Qwen3.5-2B:/opt/ml/input/data/model:ro -v /tmp/smtest/ckpt:/opt/ml/checkpoints \
     -v /tmp/smtest/model:/opt/ml/model -v /tmp/smtest/out:/opt/ml/output -e PER_DEVICE=4 -e GLOBAL_BATCH=8 \
-    strands-decider-sagemaker:v2 --max_steps 6 --warmup_steps 2 \
+    decision-model-sagemaker:v2 --max_steps 6 --warmup_steps 2 \
     --lr_scheduler_kwargs '{"num_decay_steps": 2, "decay_type": "cosine"}' --eval_steps 3 --save_steps 3 --max_length 2048
 ```
 
@@ -325,7 +325,7 @@ sudo docker run --rm --gpus all --ipc=host -v /tmp/smtest/data:/opt/ml/input/dat
 aws s3 sync --exclude "optimizer.pt" --exclude "scheduler.pt" --exclude "rng_state*" \
     s3://…/checkpoints/run/checkpoint-800/ /tmp/ep/adapter/
 sudo docker run -d --name eptest --gpus all -p 8080:8080 -v ~/models/Qwen3.5-2B:/opt/ml/model/base:ro \
-    -v /tmp/ep/adapter:/opt/ml/model/adapter:ro strands-decider-sagemaker:v2 serve
+    -v /tmp/ep/adapter:/opt/ml/model/adapter:ro decision-model-sagemaker:v2 serve
 until curl -sf localhost:8080/ping; do sleep 3; done          # 加载约 2 s，预热约 35 s
 python sagemaker/test_endpoint.py --url http://localhost:8080 --val-file data/jeff_swift/val.jsonl --n 512
 sudo docker rm -f eptest

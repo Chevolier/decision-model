@@ -1,7 +1,7 @@
 """The alternative generic_decision heads (SWIFT_DECISION_HEAD): Jeff's residual head and strands-decider's pointer head.
 
 Needs torch, transformers and the vendored ms-swift on the path, e.g. in the image:
-    docker run --rm -v $PWD:$PWD -w $PWD -e PYTHONPATH=$PWD/ms-swift strands-decider:heads python -m pytest -q tests
+    docker run --rm -v $PWD:$PWD -w $PWD -e PYTHONPATH=$PWD/ms-swift decision-model:heads python -m pytest -q tests
 """
 import pytest
 

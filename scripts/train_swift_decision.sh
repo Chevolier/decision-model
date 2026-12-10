@@ -7,7 +7,7 @@
 # Defaults follow Jeff's recipe (Releasing the Inner Jev): 400 steps of about 190 questions, LoRA learning rate 1e-4
 # (the paper's Qwen3.5-4B setting), warm-up to step 250, constant to 300, cosine to zero at 400. Later arguments
 # override earlier ones, so e.g. `--max_steps 800` or `--per_device_train_batch_size 4` can be appended.
-# Environment: NGPU (default all), IMAGE (default strands-decider:latest), MOUNT (default the EFS root),
+# Environment: NGPU (default all), IMAGE (default decision-model:latest), MOUNT (default the EFS root),
 # DECIDER_SWIFT_DATA (default data/decider/swift), PER_DEVICE (default 6), SWIFT_DECISION_HEAD (letter, the default;
 # jeff: Jeff's residual head; pointer: strands-decider's pointer head) and SWIFT_HEAD_LR (the head's own learning rate).
 # Weights & Biases: on when W&B credentials exist (WANDB_API_KEY, or api.wandb.ai in ~/.netrc); WANDB=0 turns it
@@ -17,7 +17,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MODEL=$(realpath "$1"); OUT=$(realpath -m "$2"); shift 2
-IMAGE=${IMAGE:-strands-decider:latest}
+IMAGE=${IMAGE:-decision-model:latest}
 MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
 NGPU=${NGPU:-$(nvidia-smi -L | wc -l)}
 DATA=${DECIDER_SWIFT_DATA:-$REPO/data/decider/swift}

@@ -1,67 +1,108 @@
 # Evaluation
 
-## Validation and temperatures (during training)
-
-`eval_loss` and `eval_acc` appear in `logging.jsonl` every 100 steps. The temperature-calibration lines at the end give accuracy, ECE, Brier and NLL on `decider_val` before and after training.
-
-## decider's held-out tasks
+## The evaluation suite
 
 ```bash
-CK=checkpoints/qwen35_9b_decision_lora32/v0-<date>/checkpoint-400
-docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strands-decider:latest \
-  swift infer --model $MOUNT/Models/Qwen3.5-9B --model_type generic_decision --adapters $CK \
-    --external_plugins scripts/swift_decider_plugin.py --val_dataset decider_heldout --metric acc \
-    --max_batch_size 4 --result_path $CK/heldout_predictions.jsonl
+scripts/eval_decision_suite.sh --model $MOUNT/Models/gemma-4-31B-it \
+    --adapters checkpoints/jeff_gemma4_31b_j11_ce/v0-<date>/checkpoint-800 --template generic_decision_chat \
+    --out outputs/jeff_eval/jeff_gemma4_31b_j11_ce/checkpoint-800 --batch-size 4
+scripts/eval_decision_suite.sh --model $MOUNT/Models/gemma-4-31B-it --template generic_decision_chat \
+    --out outputs/jeff_eval/gemma4_31b/zeroshot                         # no adapter: the base model
 ```
 
-`--max_batch_size 4` dates from before the last-token readout, when the head built full-vocabulary logits at every position and a batch of 32 ran out of memory. With logits only at the readout positions, the Qwen3.5-9B held-out run at `--max_batch_size 32` peaks at 110 GiB and takes 210 s on one B200, with the same accuracy (0.839). Larger models are not re-measured yet. Each result line has the per-option probabilities (`response: [{"index", "probs"}]`), and the log prints `{'acc': ...}`. For accuracy at the start, run the same command without `--adapters`.
+- One container per GPU predicts its shard of every set (`scripts/predict_decision_sets.py`): `val`, `val_hard` and `extra/*` when they exist, and every `data/jeff_swift/eval/*.jsonl` ([data.md](data.md#evaluation-sets)). `SETS="a.jsonl b.jsonl"` restricts the run to some sets.
+- `scripts/score_decision_sets.py` then writes `report.md` and `report.json`. The head type is read from the adapter's `scoring_head.json`.
+- Choice questions with more options than the head has letters (26, or 16 for `letter16`) are answered in groups plus a final question over the group winners.
+- A batch that runs out of GPU memory is redone one question at a time. A question that does not fit even alone is left unanswered and counted in the log.
+- `SKIP_SCORE=1` only predicts (for sets scored elsewhere, such as DecisionPivot). `GPU_IDS="0 1 2"` chooses the GPUs.
+- **On 80 GB GPUs**, copy the base model and the checkpoint to local NVMe first: eight processes loading 62 GB each from a network file system take hours. The launcher mounts model paths outside `MOUNT` automatically.
 
-## OpenDecisions (the selection metric)
+### Temperature cases
+
+Every report scores every set under five temperature cases, all from the same saved predictions. A temperature never changes the top answer, only the probabilities.
+
+| Case | Temperatures |
+|---|---|
+| `no_temperature` | T = 1 |
+| `val_temperature` | one T per question type, fitted on the 3,884 val questions (Brier; RPS for score) |
+| `hard_temperature` | `val_temperature` with the choice T refitted by NLL on val's 192 hard-tier choice questions |
+| `hard_set_temperature` | the same refit on `val_hard` (for comparison only) |
+| `decider_temperature` | the same refit on `extra/decider_heldout_rest`: **the best case**. The trained models are overconfident on these rows as on OpenDecisions' hard tier |
+
+To rescore saved predictions without a GPU: `python -I scripts/score_decision_sets.py --pred-dir <out>/preds --checkpoint <checkpoint> --out <out>`.
+
+## Metrics
+
+**OpenDecisions and JevBench public** use OpenDecisions' official `score.py` (a reimplementation of JevBench v1.6). Each item has a type (choice, yes/no, score) and a difficulty tier (easy, standard, judge, hard; weighted 0.1, 0.2, 0.3, 0.4).
+
+- **Capability** = (Intelligence + Calibration) / 2.
+- **Intelligence** is chance-corrected accuracy, 0 = chance, 100 = perfect. Choice takes the most likely option; yes/no answers "yes" at P(yes) ≥ 0.5; score takes the expected level and compares its error with the mid-scale guess. It is averaged over the three types.
+- **Calibration** is 100 · (1 − ECE / 0.5) per type, with 10-bin ECE. Choice is calibrated on hard-tier items only; score also includes the normalised ranked probability score (nRPS).
+- JevBench's own board differs: it counts 0.2 < P(yes) < 0.8 as an abstention, blends in sealed items and caps cost and latency.
+
+**Other sets**: accuracy, top-label ECE (10 bins), NLL and Brier; decider held-out also macro accuracy over its tasks.
+
+### Training loss
+
+`--loss_type distill_rps` (`ms-swift/swift/loss/decision.py`): for each question, with p the model's distribution over the question's options and t the target,
+
+```
+loss = mean CE(t, p) + 0.5 · mean RPS(t, p) over score questions
+CE(t, p)  = − Σ_k t_k log p_k
+RPS(t, p) = Σ_{ℓ=0}^{K−2} (P_ℓ − T_ℓ)² / (K − 1),   P, T the cumulative distributions
+```
+
+RPS compares cumulative distributions, so it penalises probability far from the right level more than probability on a neighbouring level. `--loss_type scoring` is cross-entropy only.
+
+## DecisionPivot
+
+[DecisionPivot v1.1](https://huggingface.co/datasets/startlux-models/DecisionPivot) has 48 tasks (41,904 items, one question each):
+
+- **Core track:** 13 generated families with contrast groups (the same case with one planted difference that flips the answer).
+- **Reference track:** 35 public test sets.
+
+Its own `score.py` reports accuracy, **pair accuracy** (every member of a contrast group right) and **auto_at_5** (the share of items that can be decided automatically at ≤ 5% error), among others. The items are for evaluation only: never put them into training data.
 
 ```bash
-# trained model (8 GPUs, one shard each)
-scripts/eval_opendecisions.sh --model $MOUNT/Models/Qwen3.5-9B --adapters $CK \
-    --out outputs/opendecisions/qwen35_9b_swift_lora32
-# the same prompt and readout, zero-shot (no adapter), for comparison
-scripts/eval_opendecisions.sh --model $MOUNT/Models/Qwen3.5-9B \
-    --out outputs/opendecisions/qwen35_9b_swift_zeroshot
+hf download startlux-models/DecisionPivot --repo-type dataset --local-dir data/eval/DecisionPivot
+python3 scripts/decisionpivot.py sets --bench data/eval/DecisionPivot --out data/eval/decisionpivot_sets
+SETS="$(ls data/eval/decisionpivot_sets/*.jsonl | tr '\n' ' ')" SKIP_SCORE=1 scripts/eval_decision_suite.sh \
+    --model <base> --adapters <checkpoint> --template generic_decision_chat --batch-size 4 --out outputs/decisionpivot/<name>
+python3 scripts/decisionpivot.py runs --preds outputs/decisionpivot/<name>/preds --out outputs/decisionpivot/<name>/run
+python3 data/eval/DecisionPivot/score.py <name>=outputs/decisionpivot/<name>/run --out outputs/decisionpivot/<name>/score
 ```
 
-`scripts/predict_swift_decision.py` renders each item with decider's Jev mapping:
-- choice options: `name: description`;
-- noul options: `no: …` / `yes: …`, false first;
-- score options: `i: description`.
+The probabilities are the checkpoint's own (trained bias and stored temperatures); nothing is fitted to the benchmark. A task counts only when at least 99% of its items have an answer.
 
-It then runs ms-swift's `TransformersEngine`: the same template, head, trained biases and fitted temperatures as training. The script writes `predictions.jsonl`, `score.txt` / `score.json` (the official `score.py`: Capability, Intelligence, Calibration, TVD) and `breakdown.txt` (accuracy against confidence per type, family and tier).
+## Results
 
-- **Data:** download [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) to `data/OpenDecisions/` (or pass `--data-dir`).
-- **Template:** `--template generic_decision_chat` evaluates a model trained with the chat template; it must match training.
-- **Options:** `--gpus N` sets the number of GPUs (one container and shard each), `--limit N` scores N evenly spaced items for a smoke test, `--image` overrides `strands-decider:latest`.
-- **OpenDecisions is used for model selection only; never train on it or fit temperatures on it.**
+### Best checkpoint: Gemma-4-31B-it, Jeff 1.1 schedule, cross-entropy only, step 800
 
-Earlier zero-shot reference points (other prompts and predictors, since removed from the repository): Qwen3.5-9B with Quyet's State / Question / Options prompt scored 60.6 and with SemIf's prompt 59.1 (T = 1); Quyet-1.0-Large with its own prompt and temperatures scored 81.3. Jeff-1.0-Large reports 85.1 on the OpenDecisions leaderboard.
+Measured on 8× H100, 10 December 2026. This checkpoint stores T = 1, so its own probabilities are the `no_temperature` case.
 
-## Refitting temperatures after training
+| Benchmark | Metric | Own probabilities | `decider_temperature` |
+|---|---|---:|---:|
+| OpenDecisions | Capability (Intelligence / Calibration) | 87.49 (82.44 / 92.54) | **88.45** (82.43 / 94.46) |
+| JevBench public | Capability (Intelligence / Calibration) | **83.69** (78.56 / 88.83) | 82.61 (78.56 / 86.65) |
+| DecisionPivot core track | accuracy / pair accuracy / auto_at_5 | _running_ | |
+| DecisionPivot reference track | total | _running_ | |
 
-OpenDecisions scores a score question by its expected level E = Σ ℓ · p(ℓ). A temperature that spreads probability over neighbouring levels pulls E toward the middle of the scale, which costs competence even when the most likely level is right. The Brier fit, the default before RPS, did that: for Exp4 it chose T = 1.22 for score. Training now fits the score temperature by RPS. To refit a checkpoint trained before that change, predict `decider_val` and run `scripts/refit_temperature.py`:
+The first evaluation of the same checkpoint (8× H200, October 2026) gave OpenDecisions 87.68 / 88.86 and JevBench 83.78 / 83.52; the difference is numerical noise between GPUs.
 
-```bash
-docker run --rm --gpus '"device=0"' -v $MOUNT:$MOUNT -w $REPO -e USE_HF=1 strands-decider:latest \
-  swift infer --model $MODEL --model_type generic_decision --adapters $CK ${TEMPLATE:+--template $TEMPLATE} \
-    --external_plugins scripts/swift_decider_plugin.py --val_dataset decider_val --metric acc \
-    --max_batch_size 8 --result_path $CK/val_predictions.jsonl
-docker run --rm -v $MOUNT:$MOUNT -w $REPO strands-decider:latest \
-  python scripts/refit_temperature.py --predictions $CK/val_predictions.jsonl --checkpoint $CK --score-loss rps --out $CK-rps
-```
+For reference on OpenDecisions: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. On DecisionPivot (one-pass systems in its report): Perplexity Decider v1.1 (27B) core 83.4 / 70.1 / 72.3, reference 57.1.
 
-It prints accuracy, ECE, Brier, NLL, score nRPS and the expected-level error, for the served temperatures and for the refit (2-fold cross-validated). `$CK-rps` is the checkpoint with the new `scoring_head.json`; pass it as `--adapters` to evaluate. decider's held-out tasks have no score questions, so the score temperature can only be judged on `decider_val`, out of fold.
+### All runs (OpenDecisions Capability: no T / val T / hard T; JevBench public: no T / val T)
 
-Refit results (score temperature fitted by RPS on `decider_val`; OpenDecisions evaluated once):
+| Run | Step | OpenDecisions | JevBench public |
+|---|---:|---|---|
+| Qwen3.5-2B, 1500 steps | 1200 | 67.04 / 66.15 / 69.11 | 70.23 / 68.58 |
+| Qwen3.5-4B, 1500 steps (decider T: 78.36) | 1500 | 76.19 / 77.28 / 77.39 | 76.85 / 77.14 |
+| Qwen3.5-9B, 1500 steps | 1500 | 79.23 / 79.84 / 80.58 | 77.35 / 75.16 |
+| Qwen3.5-9B, cross-entropy only | 1500 | 78.10 / 78.82 / 79.48 | 71.20 / 72.82 |
+| Qwen3.5-9B, Jeff head / pointer head / no letter biases | 1500 | 78.00 / 78.75 / 77.12 (no T) | 69.15 / 75.87 / 71.48 (no T) |
+| Gemma-4-31B-it, 800 steps | 800 | 87.36 / 87.41 / 87.65 | 83.41 / 83.40 |
+| Gemma-4-31B-it, Jeff 1.1 schedule, seeds 0 / 1 / 2 | 1500 | 86.69 / 87.63 / 88.00 (hard T); seed 2 with decider T 88.67 | 81.61 / 82.22 / 81.68 (no T) |
+| Gemma-4-31B-it, soup of the 3 seeds | 1500 | 87.13 / 87.30 / 87.79 | 81.38 / 81.00 |
+| **Gemma-4-31B-it, Jeff 1.1 schedule, cross-entropy only** | **800** | **87.68 / 87.35 / 88.18; decider T 88.86** | **83.78 / 84.22** |
 
-| Checkpoint | score T, Brier → RPS | decider_val score E-nMAE (out of fold) | OpenDecisions Capability | Intelligence | score competence / calibration |
-|---|---|---|---|---|---|
-| Exp4 Gemma-4-31B-it, chat | 1.224 → 1.075 | 0.1824 → 0.1785 | 81.2 → **82.1** | 73.0 → 73.7 | 57.3 / 85.4 → 59.5 / 88.4 |
-| Exp1 Qwen3.5-9B, bare | 1.266 → 1.161 | 0.1869 → 0.1845 | 67.7 → 67.9 | 53.2 → 53.5 | 37.6 / 87.8 → 38.4 / 88.7 |
-| Exp5 Qwen3.5-9B, chat | 1.110 → 1.001 | 0.1908 → 0.1882 | 67.0 → 67.2 | 54.4 → 54.7 | 40.5 / 89.7 → 41.4 / 90.1 |
-
-Choice and yes/no are unchanged. The OpenDecisions numbers come from the saved predictions rescaled by the new temperatures (p ∝ p_old^(T_old / T_new)), which is exact up to float rounding.
+Ablations (RPS term, readout heads, letter biases, seeds) all land within 1–2 OpenDecisions points, which is about the run-to-run noise: the three Gemma seeds alone spread 1.3 points.

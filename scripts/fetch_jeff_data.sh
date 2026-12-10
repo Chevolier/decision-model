@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download the training, validation and evaluation data of Jeff (Geuter et al., arXiv 2610.17205)
 # into data/train, data/val and data/eval. Every source is pinned to a revision. Sets the paper used
-# but did not release are listed in docs/jeff_data.md, not downloaded.
+# but did not release are listed in docs/data.md, not downloaded.
 #
 #   scripts/fetch_jeff_data.sh            # everything
 #   scripts/fetch_jeff_data.sh eval       # one step: train | eval | decider | val | sample

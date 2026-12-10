@@ -7,19 +7,19 @@
 # SageMaker endpoints accept only Docker v2 schema 2 manifests; a Docker daemon with the containerd image store pushes
 # an OCI index (with an attestation manifest), which training jobs accept but CreateModel rejects. So the image is
 # pushed as <tag>-oci and skopeo (apt install skopeo) writes <tag> as a v2s2 manifest of the same layers (seconds).
-# Environment: REGIONS (default "us-east-1 us-east-2"), REPO_NAME (default strands-decider-sagemaker), DOCKER
-# (default docker; e.g. "sudo docker"), SKIP_BASE=1 to reuse an existing strands-decider:latest.
+# Environment: REGIONS (default "us-east-1 us-east-2"), REPO_NAME (default decision-model-sagemaker), DOCKER
+# (default docker; e.g. "sudo docker"), SKIP_BASE=1 to reuse an existing decision-model:latest.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 REGIONS=${REGIONS:-us-east-1 us-east-2}
-NAME=${REPO_NAME:-strands-decider-sagemaker}
+NAME=${REPO_NAME:-decision-model-sagemaker}
 TAG=${1:-$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- ms-swift sagemaker scripts decision_records docker || echo -dirty)}
 DOCKER=${DOCKER:-docker}
 command -v skopeo >/dev/null || { echo "skopeo not found (apt install skopeo)" >&2; exit 1; }
 AUTH_DIR=$(mktemp -d); AUTH=$AUTH_DIR/auth.json; trap 'rm -rf "$AUTH_DIR"' EXIT
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 
-[[ -n "${SKIP_BASE:-}" ]] || $DOCKER build -f docker/Dockerfile -t strands-decider:latest ms-swift
+[[ -n "${SKIP_BASE:-}" ]] || $DOCKER build -f docker/Dockerfile -t decision-model:latest ms-swift
 $DOCKER build -f sagemaker/Dockerfile -t "$NAME:$TAG" .
 for REGION in $REGIONS; do
     REGISTRY=$ACCOUNT.dkr.ecr.$REGION.amazonaws.com

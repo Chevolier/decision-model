@@ -319,7 +319,7 @@ def build(out: Path):
                 ["模型", "Gemma-4-31B-it（在中国区域可从 ModelScope 下载到 Amazon EFS）"]], widths=[3, 13])
     para(doc, "**部署提示：**p5en 是 NVSwitch 机型，系统自动升级内核或 nvidia-fabricmanager 后，需保证驱动模块与 fabric manager "
               "版本一致，否则 GPU 不可用（建议对 nvidia-fabricmanager 执行 apt-mark hold）。")
-    code(doc, "docker build -f docker/Dockerfile -t strands-decider:latest ms-swift")
+    code(doc, "docker build -f docker/Dockerfile -t decision-model:latest ms-swift")
     heading(doc, "4.2 训练、验证与评测数据", 2)
     table(doc, [["用途", "数据集", "规模", "说明"],
                 ["训练", "DecisionBank-260k（Jeff 1.1 的训练集）", "261,561", "选择 155,652、是否 66,830、打分 39,079；2–16 个选项；目标为概率分布"],

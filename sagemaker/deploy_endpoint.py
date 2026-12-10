@@ -1,7 +1,7 @@
 """Deploy a trained decision-model checkpoint as a SageMaker real-time endpoint (server: sagemaker/serve.py).
 
     python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
-        --image "{account}.dkr.ecr.{region}.amazonaws.com/strands-decider-sagemaker:v2" \
+        --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v2" \
         --checkpoint-s3 s3://.../jobs/<training job>/checkpoints/run/checkpoint-800/ \
         --base-model-s3 s3://.../models/Qwen3.5-2B/ --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
     python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete

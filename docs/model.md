@@ -31,14 +31,10 @@ $$p = \mathrm{softmax}_{\text{options}}\big((\log P(\text{letter}) + b_{\text{ki
 
 | `--template` | Prompt | Use |
 |---|---|---|
-| `generic_decision` (default) | the bare layout above, with no chat template | Exp1–3 |
-| `generic_decision_chat` | SemIf's chat prompt: a fixed system message ("Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. Respond with only its uppercase letter…"), then `{"evidence", "criterion", "options": [{"letter", "description"}]}` as the user turn, rendered with the model's chat template with thinking off (Qwen: `<think>\n\n</think>`; Gemma 4: an empty thought channel). The head reads the letters at the end of the generation prompt | chat models (Exp4) |
+| `generic_decision` (default) | the bare layout above, with no chat template | base (non-chat) models |
+| `generic_decision_chat` | SemIf's chat prompt: a fixed system message ("Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. Respond with only its uppercase letter…"), then `{"evidence", "criterion", "options": [{"letter", "description"}]}` as the user turn, rendered with the model's chat template with thinking off (Qwen: `<think>\n\n</think>`; Gemma 4: an empty thought channel). The head reads the letters at the end of the generation prompt | chat models; every run in the results |
 
-Both use the same head and letter readout. The template must be the same for training and evaluation:
-- training: `--template generic_decision_chat`;
-- `run_experiment.sh`: `TEMPLATE=generic_decision_chat`;
-- OpenDecisions: `eval_opendecisions.sh --swift-template generic_decision_chat`;
-- held-out tasks: `swift infer --template generic_decision_chat`.
+Both use the same head and letter readout. The template must be the same for training and evaluation: `TEMPLATE=...` for `run_jeff_experiment.sh`, `--template` for `eval_decision_suite.sh`. The SageMaker server and the Trainium client read it from the checkpoint's `args.json`.
 
 On 40 validation questions, zero-shot Gemma-4-31B-it is right 0.40 of the time with the bare template and 0.82 with the chat template.
 
@@ -80,10 +76,9 @@ Everything else lives in this repository, outside ms-swift:
 
 | File | Role |
 |---|---|
-| `scripts/build_decider_data.sh` | builds decider's mixture (download and convert its ~95 public datasets) |
-| `scripts/decider_to_swift.py`, `decision_records/swift_records.py` | convert it into ms-swift decision records |
-| `scripts/swift_decider_plugin.py` | `--external_plugins` file that registers `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` |
-| `scripts/train_swift_decision.sh` | launches `swift sft` on every GPU, inside the image |
-| `scripts/predict_swift_decision.py` | OpenDecisions predictions through ms-swift's own inference engine |
-| `scripts/eval_opendecisions.sh` | sharded OpenDecisions evaluation and scoring |
+| `scripts/jeff_to_swift.py`, `decision_records/swift_records.py` | convert DecisionBank and the evaluation sets into ms-swift decision records |
+| `scripts/swift_decider_plugin.py` | `--external_plugins` file that registers the datasets `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` |
+| `scripts/train_swift_decision.sh`, `scripts/run_jeff_experiment.sh` | launch `swift sft` on every GPU inside the image; train and then evaluate |
+| `scripts/eval_decision_suite.sh`, `scripts/predict_decision_sets.py`, `scripts/score_decision_sets.py` | the evaluation suite ([evaluation.md](evaluation.md)) |
+| `scripts/predict_swift_decision.py` | OpenDecisions predictions in `score.py`'s format |
 | `docker/Dockerfile` | the image for training and evaluation (verl + transformers 5.17 + the vendored ms-swift + flash-linear-attention) |

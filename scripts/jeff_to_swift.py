@@ -1,4 +1,4 @@
-"""Convert Jeff's data (docs/jeff_data.md) into ms-swift decision records, and every evaluation set into records.
+"""Convert Jeff's data (docs/data.md) into ms-swift decision records, and every evaluation set into records.
 
     python scripts/jeff_to_swift.py --out data/jeff_swift
 

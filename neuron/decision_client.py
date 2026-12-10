@@ -75,7 +75,7 @@ def to_prediction(item_id: str, kind: str, keys: list[str], probs: list[float]) 
 
 
 def evenly_spaced(items: list, n: int | None) -> list:
-    """n evenly spaced items (the file is grouped by family), as scripts/eval_opendecisions.sh --limit."""
+    """n evenly spaced items (the file is grouped by family)."""
     if not n or n >= len(items):
         return items
     out, last = [], -1

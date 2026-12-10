@@ -82,7 +82,7 @@ The first start of a configuration compiles its graphs. Later starts reuse the c
 | | Capability | Intelligence | Calibration |
 |---|---:|---:|---:|
 | Trainium2, this deployment | **72.9** | 75.6 | 70.1 |
-| GPU, ms-swift TransformersEngine (README, Exp4 zero-shot) | 72.7 | | |
+| GPU, ms-swift TransformersEngine, same prompt, zero-shot | 72.7 | | |
 
 Accuracy per type is choice 87.6%, yes/no 90.3% and score 74.7%. The calibration items have a mean TVD of 0.359. Full output: [neuron/results/od_zeroshot_score.txt](../neuron/results/od_zeroshot_score.txt).
 
