@@ -116,6 +116,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 | `scripts/queue_*.sh`, `scripts/smoke_batch_size.sh` | the experiment queues (with retries) and the batch-size smoke test |
 | `scripts/refit_temperature.py` | refit a trained checkpoint's temperatures from its `decider_val` predictions, e.g. with RPS for score questions |
 | `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |
+| `sagemaker/` | SageMaker image, training entry, inference server, job submission, endpoint deployment and test ([docs/sagemaker_handoff.md](docs/sagemaker_handoff.md)) |
 | `docker/Dockerfile` | the image (verl + transformers 5.17 + `ms-swift/` + flash-linear-attention) |
 | `tests/` | unit tests |
 | `docs/` | detailed documentation (below) |
@@ -129,6 +130,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 - [docs/data.md](docs/data.md): building and converting decider's data, conversion rules, per-dataset counts.
 - [docs/evaluation.md](docs/evaluation.md): validation, held-out tasks, OpenDecisions evaluation and its options.
 - [docs/model.md](docs/model.md): prompt templates, letter readout, and the changes made to ms-swift.
+- [docs/sagemaker_handoff.md](docs/sagemaker_handoff.md): training as SageMaker training jobs, deploying a checkpoint as a SageMaker endpoint, request format and testing (in Chinese).
 - [docs/metrics.md](docs/metrics.md): Capability, Intelligence, Calibration, TVD and the `distill_rps` loss.
 
 ## References

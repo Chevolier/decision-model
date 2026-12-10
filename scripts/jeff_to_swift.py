@@ -159,6 +159,8 @@ def knowledge_records(name: str, rows) -> list[dict]:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=str(REPO / "data" / "jeff_swift"))
+    ap.add_argument("--train_only", action="store_true",
+                    help="write only train, val (and val_hard); needs only data/train and data/val (e.g. for SageMaker)")
     a = ap.parse_args()
     out = Path(a.out)
     stats = {}
@@ -172,6 +174,10 @@ def main():
     if hard.exists():
         records, n = bank_file_to_records([hard], None)
         stats["val_hard"] = {"rows": n, "records": write(out / "val_hard.jsonl", records)}
+    if a.train_only:
+        (out / "stats.json").write_text(json.dumps(stats, indent=1))
+        print(json.dumps(stats, indent=1))
+        return
 
     ev = {}
     # Jev items, scored by OpenDecisions' score.py; JevBench needs the tier, which its file names give
