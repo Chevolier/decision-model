@@ -1,0 +1,1232 @@
+{
+  "summary": {
+    "questions": 60,
+    "same_argmax": 59,
+    "max_abs_logprob_diff": 2.04681196808815,
+    "median_abs_logprob_diff": 1.1920906217710581e-07,
+    "max_option_prob_tvd": 0.6152372961258709,
+    "mean_option_prob_tvd": 0.011407814062075411
+  },
+  "rows": [
+    {
+      "id": "jb16-llm_router-9a24706d03",
+      "kind": "choice",
+      "prompt_tokens": 252,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 4.0671743022058125e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -27.9609375,
+        -19.84375,
+        -1.1920928244535389e-07,
+        -24.546875
+      ],
+      "neuron_letter_logprobs": [
+        -23.981836318969727,
+        -20.02861213684082,
+        -1.1920928244535389e-07,
+        -23.981836318969727
+      ],
+      "cpu_s": 4.746812582015991
+    },
+    {
+      "id": "jb16-llm_router-7a5ddf75f9",
+      "kind": "choice",
+      "prompt_tokens": 156,
+      "max_abs_logprob_diff": 1.1920906217710581e-07,
+      "option_prob_tvd": 1.3213865449035563e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.7881377516459906e-06,
+        -20.703126907348633,
+        -19.156251907348633
+      ],
+      "neuron_letter_logprobs": [
+        -1.9073468138230965e-06,
+        -20.346113204956055,
+        -18.98703384399414
+      ],
+      "cpu_s": 3.1519179344177246
+    },
+    {
+      "id": "jb16-llm_router-4f6291297a",
+      "kind": "choice",
+      "prompt_tokens": 269,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 7.011844557640468e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -30.5,
+        -22.9921875,
+        -22.3046875,
+        -3.576278118089249e-07,
+        -25.2734375
+      ],
+      "neuron_letter_logprobs": [
+        -22.088863372802734,
+        -22.088863372802734,
+        -22.088863372802734,
+        -3.576278118089249e-07,
+        -22.088863372802734
+      ],
+      "cpu_s": 4.826796770095825
+    },
+    {
+      "id": "jb16-llm_router-b17895addb",
+      "kind": "choice",
+      "prompt_tokens": 220,
+      "max_abs_logprob_diff": 1.1920917586394353e-07,
+      "option_prob_tvd": 7.982027501205946e-08,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -17.250001907348633,
+        -1.1920922133867862e-06,
+        -15.125000953674316,
+        -22.562501907348633
+      ],
+      "neuron_letter_logprobs": [
+        -17.014738082885742,
+        -1.0728830375228426e-06,
+        -14.890746116638184,
+        -22.5097713470459
+      ],
+      "cpu_s": 4.183659315109253
+    },
+    {
+      "id": "jb16-llm_router-f82211ad81",
+      "kind": "choice",
+      "prompt_tokens": 217,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.274245714787461e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -8.344646857949556e-07,
+        -22.078125,
+        -19.4375,
+        -26.3515625
+      ],
+      "neuron_letter_logprobs": [
+        -8.344646857949556e-07,
+        -20.987346649169922,
+        -19.62668228149414,
+        -20.987346649169922
+      ],
+      "cpu_s": 4.115683317184448
+    },
+    {
+      "id": "jb16-llm_router-7970416146",
+      "kind": "choice",
+      "prompt_tokens": 247,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.370249891433767e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -25.890625,
+        -21.390625,
+        -19.3125,
+        -3.576278118089249e-07,
+        -21.78125,
+        -23.65234375
+      ],
+      "neuron_letter_logprobs": [
+        -21.661392211914062,
+        -21.11028289794922,
+        -19.217161178588867,
+        -3.576278118089249e-07,
+        -21.59608268737793,
+        -21.661392211914062
+      ],
+      "cpu_s": 4.606231451034546
+    },
+    {
+      "id": "jb16-llm_router-94033d4e1b",
+      "kind": "choice",
+      "prompt_tokens": 691,
+      "max_abs_logprob_diff": 1.1920883480343036e-07,
+      "option_prob_tvd": 4.459709449407182e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -2.7418097943154862e-06,
+        -22.000001907348633,
+        -18.343751907348633,
+        -27.250001907348633,
+        -25.414064407348633
+      ],
+      "neuron_letter_logprobs": [
+        -2.622600959512056e-06,
+        -20.263883590698242,
+        -18.673542022705078,
+        -20.263883590698242,
+        -20.263883590698242
+      ],
+      "cpu_s": 10.522140741348267
+    },
+    {
+      "id": "jb16-llm_router-a7e42d24a5",
+      "kind": "choice",
+      "prompt_tokens": 405,
+      "max_abs_logprob_diff": 1.1920923270736239e-07,
+      "option_prob_tvd": 3.866382345720511e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -30.90625,
+        -22.984375,
+        -23.2109375,
+        -5.960462772236497e-07
+      ],
+      "neuron_letter_logprobs": [
+        -22.37697982788086,
+        -22.37697982788086,
+        -22.37697982788086,
+        -4.768370445162873e-07
+      ],
+      "cpu_s": 6.794396877288818
+    },
+    {
+      "id": "jb16-llm_router-f31096c9b9",
+      "kind": "choice",
+      "prompt_tokens": 578,
+      "max_abs_logprob_diff": 1.1920923270736239e-07,
+      "option_prob_tvd": 5.391294478723858e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -26.828125,
+        -4.768370445162873e-07,
+        -20.65625,
+        -25.328125,
+        -24.703125
+      ],
+      "neuron_letter_logprobs": [
+        -22.729793548583984,
+        -5.960462772236497e-07,
+        -20.511384963989258,
+        -22.729793548583984,
+        -22.729793548583984
+      ],
+      "cpu_s": 8.986806154251099
+    },
+    {
+      "id": "jb16-llm_router-da243d161d",
+      "kind": "choice",
+      "prompt_tokens": 595,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 6.271801136400164e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -26.546875,
+        -19.5625,
+        -1.1920928244535389e-07,
+        -22.3125,
+        -24.125
+      ],
+      "neuron_letter_logprobs": [
+        -23.33448028564453,
+        -19.419025421142578,
+        -1.1920928244535389e-07,
+        -22.20109748840332,
+        -23.33448028564453
+      ],
+      "cpu_s": 9.061896562576294
+    },
+    {
+      "id": "jb16-llm_router-449e02b272",
+      "kind": "noul",
+      "prompt_tokens": 169,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 7.782525194310833e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -2.0265558760002023e-06,
+        -20.578126907348633
+      ],
+      "neuron_letter_logprobs": [
+        -2.0265558760002023e-06,
+        -20.06344223022461
+      ],
+      "cpu_s": 3.466658115386963
+    },
+    {
+      "id": "jb16-llm_router-06af6d2cbd",
+      "kind": "noul",
+      "prompt_tokens": 372,
+      "max_abs_logprob_diff": 1.1920917586394353e-07,
+      "option_prob_tvd": 4.508125245300402e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -7.152555099310121e-07,
+        -21.703125
+      ],
+      "neuron_letter_logprobs": [
+        -8.344646857949556e-07,
+        -20.914213180541992
+      ],
+      "cpu_s": 6.125910043716431
+    },
+    {
+      "id": "jb16-llm_router-ebfee17ca4",
+      "kind": "noul",
+      "prompt_tokens": 426,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.8225870915116793e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -2.264974000354414e-06,
+        -20.062501907348633
+      ],
+      "neuron_letter_logprobs": [
+        -2.264974000354414e-06,
+        -19.972543716430664
+      ],
+      "cpu_s": 7.1817545890808105
+    },
+    {
+      "id": "jb16-llm_router-7a24a8c84a",
+      "kind": "score",
+      "prompt_tokens": 203,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 7.481961148701234e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -27.193359375,
+        -18.5,
+        -1.1920928244535389e-07,
+        -22.125
+      ],
+      "neuron_letter_logprobs": [
+        -23.788484573364258,
+        -18.42664337158203,
+        -1.1920928244535389e-07,
+        -22.162702560424805
+      ],
+      "cpu_s": 3.8536036014556885
+    },
+    {
+      "id": "jb16-llm_router-80962a9051",
+      "kind": "score",
+      "prompt_tokens": 167,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 2.444563323549087e-08,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -2.7418097943154862e-06,
+        -13.56250286102295,
+        -16.437501907348633,
+        -22.812501907348633
+      ],
+      "neuron_letter_logprobs": [
+        -2.7418097943154862e-06,
+        -13.551212310791016,
+        -16.3166561126709,
+        -21.212646484375
+      ],
+      "cpu_s": 3.3764588832855225
+    },
+    {
+      "id": "jb16-llm_router-5406434eb3",
+      "kind": "score",
+      "prompt_tokens": 168,
+      "max_abs_logprob_diff": 0.5021982192993164,
+      "option_prob_tvd": 0.00013326720548001376,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -8.000346183776855,
+        -0.0003466005437076092,
+        -11.500346183776855,
+        -17.250347137451172
+      ],
+      "neuron_letter_logprobs": [
+        -8.502544403076172,
+        -0.00021324267436284572,
+        -11.589540481567383,
+        -17.524885177612305
+      ],
+      "cpu_s": 3.2861998081207275
+    },
+    {
+      "id": "jb16-llm_router-4a2f3ab21c",
+      "kind": "score",
+      "prompt_tokens": 177,
+      "max_abs_logprob_diff": 0.16121721267700195,
+      "option_prob_tvd": 0.00014066920500855593,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -18.813304901123047,
+        -0.0008048156159929931,
+        -7.125804901123047,
+        -19.125804901123047
+      ],
+      "neuron_letter_logprobs": [
+        -18.63687515258789,
+        -0.0009455977124162018,
+        -6.964587688446045,
+        -18.94000244140625
+      ],
+      "cpu_s": 3.618298053741455
+    },
+    {
+      "id": "jb16-llm_router-09cddba131",
+      "kind": "score",
+      "prompt_tokens": 826,
+      "max_abs_logprob_diff": 2.04681196808815,
+      "option_prob_tvd": 0.6152372961258709,
+      "same_argmax": false,
+      "hf_letter_logprobs": [
+        -10.601018905639648,
+        -5.97601842880249,
+        -0.3510185182094574,
+        -1.2260185480117798
+      ],
+      "neuron_letter_logprobs": [
+        -11.559197425842285,
+        -7.883286952972412,
+        -2.3978304862976074,
+        -0.09574836492538452
+      ],
+      "cpu_s": 13.00189757347107
+    },
+    {
+      "id": "jb16-multilingual-b6f449f145",
+      "kind": "choice",
+      "prompt_tokens": 249,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 2.907888107642655e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -29.375,
+        -23.494140625,
+        -22.46875,
+        -2.3841855067985307e-07,
+        -25.3671875
+      ],
+      "neuron_letter_logprobs": [
+        -22.834705352783203,
+        -22.834705352783203,
+        -22.594158172607422,
+        -2.3841855067985307e-07,
+        -22.834705352783203
+      ],
+      "cpu_s": 4.365331172943115
+    },
+    {
+      "id": "jb16-multilingual-b7986dee49",
+      "kind": "choice",
+      "prompt_tokens": 252,
+      "max_abs_logprob_diff": 1.1920906217710581e-07,
+      "option_prob_tvd": 2.811949528374051e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.5497195136049413e-06,
+        -23.625001907348633,
+        -20.625001907348633,
+        -28.093751907348633,
+        -26.218751907348633
+      ],
+      "neuron_letter_logprobs": [
+        -1.4305104514278355e-06,
+        -20.767005920410156,
+        -20.767005920410156,
+        -20.767005920410156,
+        -20.767005920410156
+      ],
+      "cpu_s": 4.652089834213257
+    },
+    {
+      "id": "jb16-multilingual-cd347fd94b",
+      "kind": "choice",
+      "prompt_tokens": 420,
+      "max_abs_logprob_diff": 3.576275275918306e-07,
+      "option_prob_tvd": 1.789545018968516e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -8.344646857949556e-07,
+        -21.28125,
+        -20.15625,
+        -25.421875
+      ],
+      "neuron_letter_logprobs": [
+        -1.1920922133867862e-06,
+        -20.69927978515625,
+        -19.988277435302734,
+        -20.69927978515625
+      ],
+      "cpu_s": 7.319245100021362
+    },
+    {
+      "id": "jb16-multilingual-857b05eb9b",
+      "kind": "choice",
+      "prompt_tokens": 697,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 4.593603810197908e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -27.015625,
+        -18.1875,
+        -2.3841855067985307e-07,
+        -23.03125,
+        -24.09375,
+        -25.34375
+      ],
+      "neuron_letter_logprobs": [
+        -23.374950408935547,
+        -18.63770866394043,
+        -2.3841855067985307e-07,
+        -23.213621139526367,
+        -23.374950408935547,
+        -23.374950408935547
+      ],
+      "cpu_s": 10.90851354598999
+    },
+    {
+      "id": "jb16-multilingual-270d75de4b",
+      "kind": "choice",
+      "prompt_tokens": 708,
+      "max_abs_logprob_diff": 1.1920923270736239e-07,
+      "option_prob_tvd": 2.462102220118311e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -5.960462772236497e-07,
+        -21.0625,
+        -17.875,
+        -25.1953125
+      ],
+      "neuron_letter_logprobs": [
+        -7.152555099310121e-07,
+        -21.34920883178711,
+        -18.016998291015625,
+        -21.34920883178711
+      ],
+      "cpu_s": 10.761497735977173
+    },
+    {
+      "id": "jb16-multilingual-cc98982c7b",
+      "kind": "choice",
+      "prompt_tokens": 914,
+      "max_abs_logprob_diff": 0.7120733261108398,
+      "option_prob_tvd": 1.7496422321841004e-05,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -19.125017166137695,
+        -15.250017166137695,
+        -1.7404405298293568e-05,
+        -11.000017166137695
+      ],
+      "neuron_letter_logprobs": [
+        -18.700136184692383,
+        -14.750986099243164,
+        -3.516612196108326e-05,
+        -10.287943840026855
+      ],
+      "cpu_s": 14.395462274551392
+    },
+    {
+      "id": "jb16-multilingual-ac0b607e94",
+      "kind": "noul",
+      "prompt_tokens": 179,
+      "max_abs_logprob_diff": 1.1920917586394353e-07,
+      "option_prob_tvd": 6.774108540971783e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.0728830375228426e-06,
+        -22.546876907348633
+      ],
+      "neuron_letter_logprobs": [
+        -9.536738616588991e-07,
+        -20.89898681640625
+      ],
+      "cpu_s": 3.5951762199401855
+    },
+    {
+      "id": "jb16-multilingual-48b15e331b",
+      "kind": "noul",
+      "prompt_tokens": 497,
+      "max_abs_logprob_diff": 0.20326519012451172,
+      "option_prob_tvd": 6.168481068650897e-05,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -0.00036995718255639076,
+        -8.000370025634766
+      ],
+      "neuron_letter_logprobs": [
+        -0.00030417583184316754,
+        -8.203635215759277
+      ],
+      "cpu_s": 8.223442316055298
+    },
+    {
+      "id": "jb16-multilingual-a08af67613",
+      "kind": "score",
+      "prompt_tokens": 217,
+      "max_abs_logprob_diff": 2.3841823804104934e-07,
+      "option_prob_tvd": 2.0510433482748096e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.5497195136049413e-06,
+        -23.929689407348633,
+        -20.328126907348633,
+        -27.187501907348633
+      ],
+      "neuron_letter_logprobs": [
+        -1.311301275563892e-06,
+        -20.677766799926758,
+        -20.57598876953125,
+        -20.677766799926758
+      ],
+      "cpu_s": 3.914921522140503
+    },
+    {
+      "id": "jb16-multilingual-4ee18e35ff",
+      "kind": "score",
+      "prompt_tokens": 395,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 2.0294805520473467e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -30.9375,
+        -24.1953125,
+        -22.203125,
+        -3.576278118089249e-07
+      ],
+      "neuron_letter_logprobs": [
+        -22.868684768676758,
+        -22.868684768676758,
+        -22.619285583496094,
+        -3.576278118089249e-07
+      ],
+      "cpu_s": 6.072782039642334
+    },
+    {
+      "id": "jb16-multilingual-ea80a5c422",
+      "kind": "score",
+      "prompt_tokens": 859,
+      "max_abs_logprob_diff": 2.3841789698053617e-07,
+      "option_prob_tvd": 1.7919886091470316e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -31.812503814697266,
+        -20.156253814697266,
+        -21.125003814697266,
+        -23.931644439697266,
+        -21.781253814697266,
+        -3.2186455882765586e-06
+      ],
+      "neuron_letter_logprobs": [
+        -21.933698654174805,
+        -19.78255844116211,
+        -20.66179847717285,
+        -21.933698654174805,
+        -21.663856506347656,
+        -2.9802276912960224e-06
+      ],
+      "cpu_s": 13.88411569595337
+    },
+    {
+      "id": "jb16-fairness-c4699d958a",
+      "kind": "choice",
+      "prompt_tokens": 301,
+      "max_abs_logprob_diff": 1.1920906217710581e-07,
+      "option_prob_tvd": 1.1197310697524606e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -2.264974000354414e-06,
+        -21.062501907348633,
+        -19.375001907348633
+      ],
+      "neuron_letter_logprobs": [
+        -2.145764938177308e-06,
+        -20.117834091186523,
+        -19.382333755493164
+      ],
+      "cpu_s": 5.032097101211548
+    },
+    {
+      "id": "jb16-fairness-00866227dc",
+      "kind": "choice",
+      "prompt_tokens": 363,
+      "max_abs_logprob_diff": 1.1920917586394353e-07,
+      "option_prob_tvd": 2.0104042692340773e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -25.625001907348633,
+        -1.0728830375228426e-06,
+        -20.312501907348633
+      ],
+      "neuron_letter_logprobs": [
+        -23.79673194885254,
+        -9.536738616588991e-07,
+        -20.455585479736328
+      ],
+      "cpu_s": 6.312481164932251
+    },
+    {
+      "id": "jb16-fairness-b836b42ecb",
+      "kind": "noul",
+      "prompt_tokens": 206,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.7954840550039209e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -2.145764938177308e-06,
+        -22.265626907348633
+      ],
+      "neuron_letter_logprobs": [
+        -2.145764938177308e-06,
+        -20.02545166015625
+      ],
+      "cpu_s": 3.8028018474578857
+    },
+    {
+      "id": "jb16-fairness-f21bbbfb2c",
+      "kind": "noul",
+      "prompt_tokens": 292,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 8.750073326738791e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.0728830375228426e-06,
+        -22.234376907348633
+      ],
+      "neuron_letter_logprobs": [
+        -1.0728830375228426e-06,
+        -20.631898880004883
+      ],
+      "cpu_s": 5.134021759033203
+    },
+    {
+      "id": "jb16-fairness-adf6bace38",
+      "kind": "score",
+      "prompt_tokens": 310,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 2.92637028235236e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -30.0625,
+        -22.5859375,
+        -21.796875,
+        -5.960462772236497e-07
+      ],
+      "neuron_letter_logprobs": [
+        -22.44925880432129,
+        -22.4081974029541,
+        -21.57587432861328,
+        -5.960462772236497e-07
+      ],
+      "cpu_s": 5.222392797470093
+    },
+    {
+      "id": "jb16-fairness-3e78f3c9e3",
+      "kind": "score",
+      "prompt_tokens": 502,
+      "max_abs_logprob_diff": 0.2044234275817871,
+      "option_prob_tvd": 0.0026449137542207306,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -6.7668137550354,
+        -4.3918137550354,
+        -0.016813823953270912,
+        -5.7668137550354
+      ],
+      "neuron_letter_logprobs": [
+        -6.9712371826171875,
+        -4.198163986206055,
+        -0.019050490111112595,
+        -5.844911575317383
+      ],
+      "cpu_s": 8.047728538513184
+    },
+    {
+      "id": "jb16-usecase-6b5989cfd5",
+      "kind": "choice",
+      "prompt_tokens": 1309,
+      "max_abs_logprob_diff": 1.355423927307129,
+      "option_prob_tvd": 0.00032181129217470237,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -0.0004655231023207307,
+        -14.625465393066406,
+        -12.437965393066406,
+        -13.875465393066406,
+        -7.750465393066406
+      ],
+      "neuron_letter_logprobs": [
+        -0.00013493580627255142,
+        -15.401615142822266,
+        -13.019338607788086,
+        -14.229061126708984,
+        -9.105889320373535
+      ],
+      "cpu_s": 23.156327962875366
+    },
+    {
+      "id": "jb16-usecase-0ee6a2b7fe",
+      "kind": "choice",
+      "prompt_tokens": 637,
+      "max_abs_logprob_diff": 2.5033650672412477e-06,
+      "option_prob_tvd": 2.1455944301019236e-08,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.2993727978027891e-05,
+        -17.62501335144043,
+        -16.87501335144043,
+        -24.66407585144043
+      ],
+      "neuron_letter_logprobs": [
+        -1.0490362910786644e-05,
+        -18.186399459838867,
+        -17.168642044067383,
+        -18.195985794067383
+      ],
+      "cpu_s": 9.784892082214355
+    },
+    {
+      "id": "jb16-usecase-4a195d3fe0",
+      "kind": "noul",
+      "prompt_tokens": 343,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.3692852306168805e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -26.69287109375,
+        -8.344646857949556e-07
+      ],
+      "neuron_letter_logprobs": [
+        -22.693073272705078,
+        -8.344646857949556e-07
+      ],
+      "cpu_s": 5.589550018310547
+    },
+    {
+      "id": "jb16-usecase-9377db2f39",
+      "kind": "score",
+      "prompt_tokens": 310,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.9659475016237757e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.4305104514278355e-06,
+        -22.511720657348633,
+        -19.968751907348633,
+        -26.796876907348633
+      ],
+      "neuron_letter_logprobs": [
+        -1.4305104514278355e-06,
+        -20.65772819519043,
+        -20.19816017150879,
+        -20.65772819519043
+      ],
+      "cpu_s": 5.229212284088135
+    },
+    {
+      "id": "jb16-usecase-5132ae4831",
+      "kind": "score",
+      "prompt_tokens": 285,
+      "max_abs_logprob_diff": 1.1920906217710581e-07,
+      "option_prob_tvd": 7.47051586299118e-08,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -14.625001907348633,
+        -1.9073468138230965e-06,
+        -14.625001907348633
+      ],
+      "neuron_letter_logprobs": [
+        -14.795699119567871,
+        -1.7881377516459906e-06,
+        -14.63598346710205
+      ],
+      "cpu_s": 5.0301361083984375
+    },
+    {
+      "id": "jb16-jaggedness-c3c8b8258a",
+      "kind": "choice",
+      "prompt_tokens": 186,
+      "max_abs_logprob_diff": 1.1920928244535389e-07,
+      "option_prob_tvd": 7.070985431529828e-11,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -27.96875,
+        -19.8125,
+        -1.1920928244535389e-07,
+        -23.65625
+      ],
+      "neuron_letter_logprobs": [
+        -24.219066619873047,
+        -19.796104431152344,
+        0.0,
+        -23.679750442504883
+      ],
+      "cpu_s": 3.7750191688537598
+    },
+    {
+      "id": "jb16-jaggedness-68c3ee24c0",
+      "kind": "choice",
+      "prompt_tokens": 217,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 2.2100336396456205e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -31.4375,
+        -23.28125,
+        -21.8828125,
+        -2.3841855067985307e-07
+      ],
+      "neuron_letter_logprobs": [
+        -22.625444412231445,
+        -22.625444412231445,
+        -21.9230899810791,
+        -2.3841855067985307e-07
+      ],
+      "cpu_s": 4.123408555984497
+    },
+    {
+      "id": "jb16-jaggedness-1f7bad7e64",
+      "kind": "noul",
+      "prompt_tokens": 230,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 8.066123714658197e-11,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -28.25,
+        -4.768370445162873e-07
+      ],
+      "neuron_letter_logprobs": [
+        -23.23410987854004,
+        -4.768370445162873e-07
+      ],
+      "cpu_s": 4.317371845245361
+    },
+    {
+      "id": "jb16-jaggedness-a2ccfaa388",
+      "kind": "score",
+      "prompt_tokens": 245,
+      "max_abs_logprob_diff": 0.19070959091186523,
+      "option_prob_tvd": 0.04655457944861948,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.6552329063415527,
+        -0.2802329361438751,
+        -3.4052329063415527,
+        -3.9052329063415527
+      ],
+      "neuron_letter_logprobs": [
+        -1.4701651334762573,
+        -0.34382426738739014,
+        -3.2145233154296875,
+        -3.86920166015625
+      ],
+      "cpu_s": 4.442849159240723
+    },
+    {
+      "id": "jb16-jaggedness-53aa760487",
+      "kind": "score",
+      "prompt_tokens": 345,
+      "max_abs_logprob_diff": 1.0112271308898926,
+      "option_prob_tvd": 0.019192847863429067,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -7.165675163269043,
+        -6.290675163269043,
+        -3.290675163269043,
+        -0.04067511856555939
+      ],
+      "neuron_letter_logprobs": [
+        -6.15444803237915,
+        -5.890640735626221,
+        -2.915842294692993,
+        -0.060867611318826675
+      ],
+      "cpu_s": 6.08104681968689
+    },
+    {
+      "id": "jb16-negation_pair_gen-91a2344636",
+      "kind": "choice",
+      "prompt_tokens": 300,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 4.007968565276262e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -26.74609375,
+        -17.625,
+        -2.3841855067985307e-07,
+        -21.0625
+      ],
+      "neuron_letter_logprobs": [
+        -22.751625061035156,
+        -17.822635650634766,
+        -2.3841855067985307e-07,
+        -21.111526489257812
+      ],
+      "cpu_s": 5.118719577789307
+    },
+    {
+      "id": "jb16-negation_pair_gen-654c414c53",
+      "kind": "noul",
+      "prompt_tokens": 158,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 3.2577012765473013e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -7.152555099310121e-07,
+        -22.140625
+      ],
+      "neuron_letter_logprobs": [
+        -7.152555099310121e-07,
+        -21.28868293762207
+      ],
+      "cpu_s": 3.2500247955322266
+    },
+    {
+      "id": "jb16-negation_pair_gen-ee3e5c6601",
+      "kind": "noul",
+      "prompt_tokens": 170,
+      "max_abs_logprob_diff": 2.3841823804104934e-07,
+      "option_prob_tvd": 1.165034305954942e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.4305104514278355e-06,
+        -23.273439407348633
+      ],
+      "neuron_letter_logprobs": [
+        -1.6689286894688848e-06,
+        -20.505657196044922
+      ],
+      "cpu_s": 3.2930896282196045
+    },
+    {
+      "id": "jb16-negation_pair_gen-6d2f1db734",
+      "kind": "noul",
+      "prompt_tokens": 208,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 7.377803422879158e-11,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -27.53125,
+        -2.3841855067985307e-07
+      ],
+      "neuron_letter_logprobs": [
+        -23.315095901489258,
+        -2.3841855067985307e-07
+      ],
+      "cpu_s": 3.8878161907196045
+    },
+    {
+      "id": "jb16-option_order-f5b3463079",
+      "kind": "choice",
+      "prompt_tokens": 422,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.322451221167362e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -28.4375,
+        -1.1920928244535389e-07,
+        -22.765625,
+        -27.35546875,
+        -26.15234375
+      ],
+      "neuron_letter_logprobs": [
+        -23.799514770507812,
+        -1.1920928244535389e-07,
+        -22.93284797668457,
+        -23.799514770507812,
+        -23.799514770507812
+      ],
+      "cpu_s": 7.287687063217163
+    },
+    {
+      "id": "jb16-option_order-b3585ab92e",
+      "kind": "choice",
+      "prompt_tokens": 465,
+      "max_abs_logprob_diff": 2.0265207240299787e-05,
+      "option_prob_tvd": 1.935213968424443e-05,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -8.22540732769994e-06,
+        -17.87500762939453,
+        -14.375008583068848,
+        -12.062508583068848,
+        -20.25000762939453
+      ],
+      "neuron_letter_logprobs": [
+        -2.8490614567999728e-05,
+        -17.070772171020508,
+        -13.634286880493164,
+        -10.617973327636719,
+        -19.13358497619629
+      ],
+      "cpu_s": 8.029083967208862
+    },
+    {
+      "id": "jb16-option_order-e429be7eaa",
+      "kind": "choice",
+      "prompt_tokens": 476,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 2.2126319897653812e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -31.09375,
+        -23.0,
+        -22.546875,
+        -2.3841855067985307e-07,
+        -26.2265625
+      ],
+      "neuron_letter_logprobs": [
+        -22.936660766601562,
+        -22.936660766601562,
+        -22.78824234008789,
+        -2.3841855067985307e-07,
+        -22.936660766601562
+      ],
+      "cpu_s": 7.749776601791382
+    },
+    {
+      "id": "jb16-perturb_pair-e1642f59ea",
+      "kind": "choice",
+      "prompt_tokens": 1098,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.0221683078102016e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -27.5,
+        -20.90625,
+        -20.3125,
+        -7.152555099310121e-07
+      ],
+      "neuron_letter_logprobs": [
+        -21.107303619384766,
+        -20.819475173950195,
+        -20.14964485168457,
+        -7.152555099310121e-07
+      ],
+      "cpu_s": 19.524762630462646
+    },
+    {
+      "id": "jb16-perturb_pair-ffb76b91b2",
+      "kind": "noul",
+      "prompt_tokens": 892,
+      "max_abs_logprob_diff": 7.15245732862968e-07,
+      "option_prob_tvd": 4.926922528930152e-09,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -1.3589766240329482e-05,
+        -18.84376335144043
+      ],
+      "neuron_letter_logprobs": [
+        -1.2874520507466514e-05,
+        -18.28291130065918
+      ],
+      "cpu_s": 14.124537229537964
+    },
+    {
+      "id": "jb16-composite_gen-c526537991",
+      "kind": "choice",
+      "prompt_tokens": 481,
+      "max_abs_logprob_diff": 2.3841812435421161e-07,
+      "option_prob_tvd": 1.7648345282667314e-07,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -2.0265558760002023e-06,
+        -17.937501907348633,
+        -14.500001907348633,
+        -15.125001907348633
+      ],
+      "neuron_letter_logprobs": [
+        -2.264974000354414e-06,
+        -18.075658798217773,
+        -14.660723686218262,
+        -14.621959686279297
+      ],
+      "cpu_s": 8.461015224456787
+    },
+    {
+      "id": "jb16-composite_gen-524033c4c7",
+      "kind": "noul",
+      "prompt_tokens": 432,
+      "max_abs_logprob_diff": 4.5298450231712195e-05,
+      "option_prob_tvd": 4.2585948172072635e-05,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -15.000000953674316,
+        -1.1920922133867862e-06
+      ],
+      "neuron_letter_logprobs": [
+        -10.056832313537598,
+        -4.649054244509898e-05
+      ],
+      "cpu_s": 6.815551280975342
+    },
+    {
+      "id": "jb16-composite_gen-4766bc9272",
+      "kind": "score",
+      "prompt_tokens": 443,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 1.0188142742436897e-08,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -24.27734375,
+        -19.5625,
+        -17.40625,
+        -3.576278118089249e-07
+      ],
+      "neuron_letter_logprobs": [
+        -22.352272033691406,
+        -19.496292114257812,
+        -17.102128982543945,
+        -3.576278118089249e-07
+      ],
+      "cpu_s": 7.136224031448364
+    },
+    {
+      "id": "jb16-calibration_gen-5e6bf2f8c7",
+      "kind": "choice",
+      "prompt_tokens": 1177,
+      "max_abs_logprob_diff": 0.0,
+      "option_prob_tvd": 2.7372102158620036e-10,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -27.15625,
+        -2.3841855067985307e-07,
+        -21.5
+      ],
+      "neuron_letter_logprobs": [
+        -22.055862426757812,
+        -2.3841855067985307e-07,
+        -21.475223541259766
+      ],
+      "cpu_s": 20.711986780166626
+    },
+    {
+      "id": "jb16-calibration_gen-50de9c7a45",
+      "kind": "noul",
+      "prompt_tokens": 171,
+      "max_abs_logprob_diff": 2.3841812435421161e-07,
+      "option_prob_tvd": 1.6160707463900825e-08,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -16.625001907348633,
+        -1.9073468138230965e-06
+      ],
+      "neuron_letter_logprobs": [
+        -16.937374114990234,
+        -1.6689286894688848e-06
+      ],
+      "cpu_s": 3.4341108798980713
+    },
+    {
+      "id": "jb16-calibration-500c8a6260",
+      "kind": "choice",
+      "prompt_tokens": 161,
+      "max_abs_logprob_diff": 0.39753055572509766,
+      "option_prob_tvd": 0.00010188742417940191,
+      "same_argmax": true,
+      "hf_letter_logprobs": [
+        -0.0007308434578590095,
+        -11.750730514526367,
+        -8.500730514526367
+      ],
+      "neuron_letter_logprobs": [
+        -0.0009411911014467478,
+        -11.470389366149902,
+        -8.10319995880127
+      ],
+      "cpu_s": 3.0942888259887695
+    }
+  ]
+}

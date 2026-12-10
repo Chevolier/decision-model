@@ -89,6 +89,16 @@ TEMPLATE=generic_decision_chat PER_DEVICE=4 scripts/run_experiment.sh /path/to/g
 - Training logs to Weights & Biases (project `decider`) when W&B credentials are present.
 - Results are written to `outputs/experiments/<name>.txt`.
 
+## Serving on AWS Trainium2
+
+Gemma-4-31B-it serves as a decision model on one `trn2.3xlarge` (one Trainium2 chip, TP=4) with vLLM Neuron. Each decision is one prefill and one token: the server returns the next-token log-probabilities and the client applies the letter head. Zero-shot OpenDecisions Capability is **72.9** on Trainium2, against 72.7 on GPU. One decision of a typical size (up to 512 tokens) takes 166–260 ms, and one instance handles about 3.6 OpenDecisions questions/s. Setup, accuracy checks, benchmarks and limits: [docs/trn2_deployment.md](docs/trn2_deployment.md).
+
+```bash
+sudo /opt/aws_neuronx_venv_pytorch_inference_vllm_0_32_0_1_3_0/bin/pip install --no-deps -e neuron/gemma4
+neuron/serve_gemma4_decision.sh ~/models/gemma-4-31B-it
+/opt/aws_neuronx_venv_pytorch_inference_vllm_0_32_0_1_3_0/bin/python neuron/decision_client.py --model ~/models/gemma-4-31B-it --out outputs/neuron/od_zeroshot
+```
+
 ## Metrics and loss
 
 - **Capability** = (Intelligence + Calibration) / 2, from OpenDecisions' official `score.py`.
@@ -118,6 +128,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 | `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |
 | `sagemaker/` | SageMaker image, training entry, inference server, job submission, endpoint deployment and test ([docs/sagemaker_handoff.md](docs/sagemaker_handoff.md)) |
 | `docker/Dockerfile` | the image (verl + transformers 5.17 + `ms-swift/` + flash-linear-attention) |
+| `neuron/` | serving on AWS Trainium2 with vLLM Neuron: the vendored Gemma 4 contrib model, server script, decision client, benchmark, HF comparison, LoRA merge and measured results ([docs/trn2_deployment.md](docs/trn2_deployment.md)) |
 | `tests/` | unit tests |
 | `docs/` | detailed documentation (below) |
 | `data/`, `checkpoints/`, `outputs/` | not in git: data, training checkpoints and evaluation results |
@@ -130,6 +141,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 - [docs/data.md](docs/data.md): building and converting decider's data, conversion rules, per-dataset counts.
 - [docs/evaluation.md](docs/evaluation.md): validation, held-out tasks, OpenDecisions evaluation and its options.
 - [docs/model.md](docs/model.md): prompt templates, letter readout, and the changes made to ms-swift.
+- [docs/trn2_deployment.md](docs/trn2_deployment.md): serving Gemma-4-31B-it on a trn2.3xlarge with vLLM Neuron: setup, accuracy against GPU and HF, latency and throughput.
 - [docs/sagemaker_handoff.md](docs/sagemaker_handoff.md): training as SageMaker training jobs, deploying a checkpoint as a SageMaker endpoint, request format and testing (in Chinese).
 - [docs/metrics.md](docs/metrics.md): Capability, Intelligence, Calibration, TVD and the `distill_rps` loss.
 
