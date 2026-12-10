@@ -22,7 +22,7 @@ from pathlib import Path
 import httpx
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO), str(REPO / "decider"), str(REPO / "neuron")]
+sys.path[:0] = [str(REPO), str(REPO / "neuron")]
 
 from decision_neuron import LetterHead, decide_from_logprobs, load_head, prompt_ids  # noqa: E402
 

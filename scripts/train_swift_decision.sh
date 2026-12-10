@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Train a decision model with ms-swift (generic_decision, letter readout over A..Z) on decider's data, LoRA rank 32,
+# Train a decision model with ms-swift (generic_decision, letter readout over A..Z) on converted records, LoRA rank 32,
 # data parallel over every GPU of this host, inside the image (docker/Dockerfile).
 #
 #   scripts/train_swift_decision.sh /path/to/Qwen3.5-9B checkpoints/qwen35_9b_decision_lora32 [more swift sft arguments]
@@ -8,7 +8,7 @@
 # (the paper's Qwen3.5-4B setting), warm-up to step 250, constant to 300, cosine to zero at 400. Later arguments
 # override earlier ones, so e.g. `--max_steps 800` or `--per_device_train_batch_size 4` can be appended.
 # Environment: NGPU (default all), IMAGE (default decision-model:latest), MOUNT (default the EFS root),
-# DECIDER_SWIFT_DATA (default data/decider/swift), PER_DEVICE (default 6), SWIFT_DECISION_HEAD (letter, the default;
+# DECIDER_SWIFT_DATA (default data/jeff_swift), PER_DEVICE (default 6), SWIFT_DECISION_HEAD (letter, the default;
 # jeff: Jeff's residual head; pointer: strands-decider's pointer head) and SWIFT_HEAD_LR (the head's own learning rate).
 # Weights & Biases: on when W&B credentials exist (WANDB_API_KEY, or api.wandb.ai in ~/.netrc); WANDB=0 turns it
 # off. WANDB_PROJECT (default decider), WANDB_ENTITY (default: the key's default entity), WANDB_NAME (default: the
@@ -20,11 +20,11 @@ MODEL=$(realpath "$1"); OUT=$(realpath -m "$2"); shift 2
 IMAGE=${IMAGE:-decision-model:latest}
 MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
 NGPU=${NGPU:-$(nvidia-smi -L | wc -l)}
-DATA=${DECIDER_SWIFT_DATA:-$REPO/data/decider/swift}
+DATA=${DECIDER_SWIFT_DATA:-$REPO/data/jeff_swift}
 GLOBAL_BATCH=192                                   # questions per optimizer step
 PER_DEVICE=${PER_DEVICE:-6}
 ACCUM=$(( (GLOBAL_BATCH + NGPU * PER_DEVICE - 1) / (NGPU * PER_DEVICE) ))
-[[ -f "$DATA/train.jsonl" && -f "$DATA/val.jsonl" ]] || { echo "no converted data in $DATA (run scripts/decider_to_swift.py)" >&2; exit 1; }
+[[ -f "$DATA/train.jsonl" && -f "$DATA/val.jsonl" ]] || { echo "no converted data in $DATA (run scripts/jeff_to_swift.py)" >&2; exit 1; }
 docker image inspect "$IMAGE" >/dev/null 2>&1 \
     || { echo "image $IMAGE not found; build it with: docker build -f docker/Dockerfile -t $IMAGE ms-swift" >&2; exit 1; }
 mkdir -p "$OUT"

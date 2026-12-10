@@ -10,11 +10,9 @@ The patched `GenericDecisionTemplate` writes every option behind a letter (`A) .
 options. Option order conventions: noul is [negative, positive] (false first, as ms-swift's noul targets);
 score levels are lowest first; choice options keep the order given here.
 
-Two sources map onto it:
-- decider's training mixture (`decider.data.Example`: a context plus questions with option strings and a gold
-  index), where the kind is inferred from the options (`decider_example_to_record`);
-- Jev requests such as OpenDecisions items, rendered with decider's own Jev mapping
-  (`decider.systemone.render_question`) so evaluation prompts look like the training prompts (`jev_item_to_record`).
+Jev requests (DecisionBank rows, OpenDecisions, JevBench and DecisionPivot items, endpoint requests) are rendered with
+decider's Jev mapping (`decision_records/jev_mapping.py`), so evaluation and serving prompts match the training
+prompts (`jev_item_to_record`). Plain multiple-choice questions go through `convert_question`.
 """
 from __future__ import annotations
 
@@ -46,13 +44,13 @@ def infer_kind(options: list[str]) -> str:
 
 
 def _is_abstain(option: str) -> bool:
-    from decider.prompt import is_abstain_option
+    from decision_records.jev_mapping import is_abstain_option
     return is_abstain_option(option)
 
 
 def convert_question(text: str, options: list[str], gold: int, rng: random.Random,
                      max_options: int = MAX_OPTIONS, shuffle: bool = True) -> Optional[dict]:
-    """One decider question -> a record question, or None when it has no gold answer or cannot fit 26 letters."""
+    """One multiple-choice question -> a record question, or None when it has no gold answer or cannot fit 26 letters."""
     if gold is None or gold < 0 or gold >= len(options):
         return None
     options = list(options)
@@ -65,20 +63,13 @@ def convert_question(text: str, options: list[str], gold: int, rng: random.Rando
         order = list(range(len(options)))
     else:
         order = list(range(len(options)))
-        if len(order) > max_options:              # keep the gold and any abstain option, as decider.prompt._select does
+        if len(order) > max_options:              # keep the gold and any abstain option (as decider does)
             forced = {gold} | {i for i, o in enumerate(options) if _is_abstain(o)}
             others = [i for i in order if i not in forced]
             order = rng.sample(others, max_options - len(forced)) + sorted(forced)
         if shuffle:
             rng.shuffle(order)
     return {"kind": kind, "question": text, "options": [options[i] for i in order], "gold": order.index(gold)}
-
-
-def decider_example_to_record(example, rng: random.Random, index: int, max_options: int = MAX_OPTIONS) -> Optional[dict]:
-    questions = [q for q in (convert_question(q.text, q.options, q.gold, rng, max_options) for q in example.qs) if q]
-    if not questions:
-        return None
-    return {"id": f"{example.task}-{index}", "task": example.task, "state": example.context, "questions": questions}
 
 
 def jev_item_to_record(item: dict) -> tuple[dict, list[str]]:
@@ -88,7 +79,7 @@ def jev_item_to_record(item: dict) -> tuple[dict, list[str]]:
     (false first), score levels "i: description"; the state is serialised as decider does. The answer keys are
     the choice labels, ("false", "true") for noul, and "0".."K-1" for score.
     """
-    from decider.systemone import render_question, render_state
+    from decision_records.jev_mapping import render_question, render_state
 
     question = item["question"]
     rq = render_question(question)

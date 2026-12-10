@@ -13,7 +13,6 @@ DecisionBank-260k ──jeff_to_swift.py──► data/jeff_swift/{train,val}.js
 docker build -f docker/Dockerfile -t decision-model:latest ms-swift      # rebuild after any change in ms-swift/
 scripts/fetch_jeff_data.sh                                              # data/train, data/val, data/eval (1.9 GB)
 python3 scripts/jeff_to_swift.py --out data/jeff_swift                  # ms-swift records: train, val, val_hard, eval/
-python3 scripts/make_decider_calibration.py                             # extra/decider_heldout_rest.jsonl (calibration set)
 ```
 
 - The image is the verl image plus transformers 5.17, the vendored `ms-swift/` and flash-linear-attention. It holds a copy of `ms-swift/`, so rebuild it after changing that folder.

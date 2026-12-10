@@ -1,12 +1,10 @@
 import random
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decider"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from decision_records.swift_records import (  # noqa: E402
-    convert_question, decider_example_to_record, infer_kind, jev_item_to_record)
+from decision_records.swift_records import convert_question, infer_kind, jev_item_to_record  # noqa: E402
 
 
 def test_infer_kind():
@@ -45,20 +43,9 @@ def test_wide_choice_is_subsampled_to_26_keeping_gold_and_abstain():
 def test_unusable_questions_are_dropped():
     assert convert_question("?", ["a", "b"], -1, random.Random(0)) is None
     assert convert_question("?", [f"{i}: level" for i in range(30)], 3, random.Random(0)) is None
-    example = SimpleNamespace(task="t", context="ctx", qs=[SimpleNamespace(text="?", options=["a", "b"], gold=-1)])
-    assert decider_example_to_record(example, random.Random(0), 0) is None
 
 
-def test_example_keeps_all_questions():
-    example = SimpleNamespace(task="banking77", context="I lost my card", qs=[
-        SimpleNamespace(text="Intent?", options=["lost card", "top up"], gold=0),
-        SimpleNamespace(text="Urgent?", options=["no", "yes"], gold=1)])
-    record = decider_example_to_record(example, random.Random(0), 7)
-    assert record["id"] == "banking77-7" and record["state"] == "I lost my card"
-    assert [q["kind"] for q in record["questions"]] == ["choice", "noul"]
-
-
-def test_jev_items_use_deciders_mapping():
+def test_jev_items_use_the_jev_mapping():
     choice = {"id": "c", "family": "usecase", "state": {"note": "double the order"}, "expected": "higher",
               "question": {"type": "choice", "instructions": "Volume?",
                            "criteria": {"lower": "Orders less.", "higher": "Orders more."}}}

@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]           # /opt/decision-model in the image, the repository otherwise
-sys.path[:0] = [str(ROOT / "scripts"), str(ROOT), str(ROOT / "decider")]
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 
 MODEL_DIR = Path(os.environ.get("SM_MODEL_DIR", "/opt/ml/model"))
 BASE = Path(os.environ.get("BASE_MODEL_DIR", MODEL_DIR / "base"))

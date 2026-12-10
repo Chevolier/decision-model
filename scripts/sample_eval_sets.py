@@ -1,13 +1,10 @@
-"""Stratified samples of decider's held-out tasks and the knowledge sets, at the sizes Jeff's paper scores.
+"""Stratified samples of the knowledge sets, at the sizes Jeff's paper scores.
 
 The full files stay where they are; each sample is written next to them as sample_<n>.jsonl, one source row per line
 with `_index` (its row number in the full file) added. Seed 0.
 
-- decider held-out, 7,800 rows: stratified by task with equal allocation (each task gets the same number, a task
-  smaller than its share is kept whole and the rest is shared by the others), since the paper reports macro accuracy
-  over tasks.
-- knowledge sets: proportional allocation over the stratum column below (largest remainder), so each sample keeps
-  the full split's mix. SciQ has no category or fixed answer position, so it is a simple random sample.
+Proportional allocation over the stratum column below (largest remainder), so each sample keeps the full split's
+mix. SciQ has no category or fixed answer position, so it is a simple random sample.
 """
 
 import collections
@@ -39,23 +36,6 @@ def proportional(sizes, n):
     return take
 
 
-def equal(sizes, n):
-    take, left = {}, dict(sizes)
-    while left:
-        share = (n - sum(take.values())) / len(left)
-        small = {k: s for k, s in left.items() if s <= share}
-        if not small:
-            base = int(share)
-            extra = n - sum(take.values()) - base * len(left)
-            for i, k in enumerate(sorted(left, key=str)):
-                take[k] = base + (i < extra)
-            break
-        take.update(small)
-        for k in small:
-            del left[k]
-    return take
-
-
 def sample(rows, key, n, allocate, rng):
     strata = collections.defaultdict(list)
     for i, r in enumerate(rows):
@@ -73,13 +53,6 @@ def write(path, rows, picked):
 
 def main():
     report = {}
-    src = E / "decider_heldout/heldout.jsonl"
-    rows = [json.loads(line) for line in open(src)]
-    picked, take = sample(rows, lambda r: r["task"], 7800, equal, random.Random(SEED))
-    write(E / "decider_heldout/sample_7800.jsonl", rows, picked)
-    report["decider_heldout"] = {"full": len(rows), "sample": len(picked), "stratum": "task (equal allocation)",
-                                 "per_stratum": dict(sorted(take.items()))}
-
     for name, (pattern, col, n) in KNOWLEDGE.items():
         rows = [r for p in sorted(glob.glob(str(E / "knowledge" / pattern))) for r in pq.read_table(p).to_pylist()]
         key = (lambda r: r[col]) if col else (lambda r: "all")

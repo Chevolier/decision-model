@@ -10,7 +10,7 @@ Gemma-4-31B-it + LoRA r32, Jeff 1.1 schedule, cross-entropy loss, step 800 (`jef
 
 | Benchmark | Metric | Ours | For reference |
 |---|---|---:|---|
-| [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) (2,352 items) | Capability (Intelligence / Calibration) | **87.5** (82.4 / 92.5); 88.5 with the choice temperature refitted on held-out data | Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1 |
+| [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) (2,352 items) | Capability (Intelligence / Calibration) | **87.5** (82.4 / 92.5); 87.9 with the choice temperature refitted on val's hard questions | Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1 |
 | JevBench public (231 items) | Capability (Intelligence / Calibration) | **83.7** (78.6 / 88.8) | |
 | [DecisionPivot](https://huggingface.co/datasets/startlux-models/DecisionPivot) v1.1 (41,904 items) | core accuracy / pair accuracy / auto_at_5; reference-track total | _running_ | Perplexity Decider v1.1 (27B): 83.4 / 70.1 / 72.3; 57.1 |
 
@@ -109,7 +109,7 @@ With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 a
 | `scripts/` | data preparation, the training launcher, evaluation and scoring |
 | `sagemaker/` | the SageMaker image, training entry point, inference server, job submission, deployment and test |
 | `neuron/` | Trainium2 serving: the Gemma 4 model for vLLM Neuron, server script, client, benchmark, LoRA merge, measured results |
-| `decision_records/`, `decider/` | conversion into ms-swift decision records; vendored [decider](https://github.com/Mapika/decider) 1.10.0 (Apache-2.0) for the Jev prompt mapping and the held-out evaluation sets |
+| `decision_records/` | conversion of Jev requests into ms-swift decision records, with [decider](https://github.com/Mapika/decider)'s Jev prompt mapping (`jev_mapping.py`, Apache-2.0) |
 | `docker/` | the training and evaluation image |
 | `tests/` | unit tests |
 

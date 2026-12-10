@@ -19,15 +19,14 @@ scripts/eval_decision_suite.sh --model $MOUNT/Models/gemma-4-31B-it --template g
 
 ### Temperature cases
 
-Every report scores every set under five temperature cases, all from the same saved predictions. A temperature never changes the top answer, only the probabilities.
+Every report scores every set under four temperature cases, all from the same saved predictions. A temperature never changes the top answer, only the probabilities.
 
 | Case | Temperatures |
 |---|---|
 | `no_temperature` | T = 1 |
 | `val_temperature` | one T per question type, fitted on the 3,884 val questions (Brier; RPS for score) |
-| `hard_temperature` | `val_temperature` with the choice T refitted by NLL on val's 192 hard-tier choice questions |
+| `hard_temperature` | `val_temperature` with the choice T refitted by NLL on val's 192 hard-tier choice questions: the trained models are overconfident on hard choice questions, which OpenDecisions' choice calibration scores |
 | `hard_set_temperature` | the same refit on `val_hard` (for comparison only) |
-| `decider_temperature` | the same refit on `extra/decider_heldout_rest`: **the best case**. The trained models are overconfident on these rows as on OpenDecisions' hard tier |
 
 To rescore saved predictions without a GPU: `python -I scripts/score_decision_sets.py --pred-dir <out>/preds --checkpoint <checkpoint> --out <out>`.
 
@@ -40,7 +39,7 @@ To rescore saved predictions without a GPU: `python -I scripts/score_decision_se
 - **Calibration** is 100 · (1 − ECE / 0.5) per type, with 10-bin ECE. Choice is calibrated on hard-tier items only; score also includes the normalised ranked probability score (nRPS).
 - JevBench's own board differs: it counts 0.2 < P(yes) < 0.8 as an abstention, blends in sealed items and caps cost and latency.
 
-**Other sets**: accuracy, top-label ECE (10 bins), NLL and Brier; decider held-out also macro accuracy over its tasks.
+**Other sets**: accuracy, top-label ECE (10 bins), NLL and Brier.
 
 ### Training loss
 
@@ -80,29 +79,31 @@ The probabilities are the checkpoint's own (trained bias and stored temperatures
 
 Measured on 8× H100, 10 December 2026. This checkpoint stores T = 1, so its own probabilities are the `no_temperature` case.
 
-| Benchmark | Metric | Own probabilities | `decider_temperature` |
+| Benchmark | Metric | Own probabilities | `hard_temperature` |
 |---|---|---:|---:|
-| OpenDecisions | Capability (Intelligence / Calibration) | 87.49 (82.44 / 92.54) | **88.45** (82.43 / 94.46) |
-| JevBench public | Capability (Intelligence / Calibration) | **83.69** (78.56 / 88.83) | 82.61 (78.56 / 86.65) |
+| OpenDecisions | Capability (Intelligence / Calibration) | **87.49** (82.44 / 92.54) | 87.90 (82.43 / 93.37) |
+| JevBench public | Capability (Intelligence / Calibration) | 83.69 (78.56 / 88.83) | 84.08 (78.56 / 89.59) |
 | DecisionPivot core track | accuracy / pair accuracy / auto_at_5 | _running_ | |
 | DecisionPivot reference track | total | _running_ | |
 
-The first evaluation of the same checkpoint (8× H200, October 2026) gave OpenDecisions 87.68 / 88.86 and JevBench 83.78 / 83.52; the difference is numerical noise between GPUs.
+The first evaluation of the same checkpoint (8× H200, October 2026) gave OpenDecisions 87.68 (88.18 with `hard_temperature`) and JevBench 83.78; the difference is numerical noise between GPUs.
 
 For reference on OpenDecisions: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. On DecisionPivot (one-pass systems in its report): Perplexity Decider v1.1 (27B) core 83.4 / 70.1 / 72.3, reference 57.1.
 
 ### All runs (OpenDecisions Capability: no T / val T / hard T; JevBench public: no T / val T)
 
+Measured on 8× H200.
+
 | Run | Step | OpenDecisions | JevBench public |
 |---|---:|---|---|
 | Qwen3.5-2B, 1500 steps | 1200 | 67.04 / 66.15 / 69.11 | 70.23 / 68.58 |
-| Qwen3.5-4B, 1500 steps (decider T: 78.36) | 1500 | 76.19 / 77.28 / 77.39 | 76.85 / 77.14 |
+| Qwen3.5-4B, 1500 steps | 1500 | 76.19 / 77.28 / 77.39 | 76.85 / 77.14 |
 | Qwen3.5-9B, 1500 steps | 1500 | 79.23 / 79.84 / 80.58 | 77.35 / 75.16 |
 | Qwen3.5-9B, cross-entropy only | 1500 | 78.10 / 78.82 / 79.48 | 71.20 / 72.82 |
 | Qwen3.5-9B, Jeff head / pointer head / no letter biases | 1500 | 78.00 / 78.75 / 77.12 (no T) | 69.15 / 75.87 / 71.48 (no T) |
 | Gemma-4-31B-it, 800 steps | 800 | 87.36 / 87.41 / 87.65 | 83.41 / 83.40 |
-| Gemma-4-31B-it, Jeff 1.1 schedule, seeds 0 / 1 / 2 | 1500 | 86.69 / 87.63 / 88.00 (hard T); seed 2 with decider T 88.67 | 81.61 / 82.22 / 81.68 (no T) |
+| Gemma-4-31B-it, Jeff 1.1 schedule, seeds 0 / 1 / 2 | 1500 | 86.69 / 87.63 / 88.00 (hard T) | 81.61 / 82.22 / 81.68 (no T) |
 | Gemma-4-31B-it, soup of the 3 seeds | 1500 | 87.13 / 87.30 / 87.79 | 81.38 / 81.00 |
-| **Gemma-4-31B-it, Jeff 1.1 schedule, cross-entropy only** | **800** | **87.68 / 87.35 / 88.18; decider T 88.86** | **83.78 / 84.22** |
+| **Gemma-4-31B-it, Jeff 1.1 schedule, cross-entropy only** | **800** | **87.68 / 87.35 / 88.18** | **83.78 / 84.22** |
 
 Ablations (RPS term, readout heads, letter biases, seeds) all land within 1–2 OpenDecisions points, which is about the run-to-run noise: the three Gemma seeds alone spread 1.3 points.

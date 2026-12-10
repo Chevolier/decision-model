@@ -27,7 +27,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-sys.path.insert(0, str(REPO / "decider"))
 
 from decision_records.swift_records import jev_item_to_record  # noqa: E402
 

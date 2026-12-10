@@ -12,8 +12,8 @@ Writes
 
 DecisionBank rows are rendered as Jev requests with decider's Jev mapping (`jev_item_to_record`), so training prompts
 read like the OpenDecisions and JevBench prompts: choice options "name: description", noul "no: ..." / "yes: ...",
-score "i: description". The knowledge sets use decider's own question wording for the same datasets
-(decider/decider/data/core.py), which DecisionBank's decider rows were built with.
+score "i: description". TREC, CB and the knowledge sets use decider's question wording for the same datasets
+(decider 1.10.0, `decider/data/core.py`), which DecisionBank's decider rows were built with.
 """
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-sys.path.insert(0, str(REPO / "decider"))
 
 from decision_records.swift_records import POSITIVE, convert_question, jev_item_to_record  # noqa: E402
 
@@ -128,6 +127,30 @@ def mcq(index, task, state, question, options, gold) -> dict:
     return {"id": f"{task}-{index}", "task": task, "state": state.strip(), "questions": [q]}
 
 
+NLI = ["entailment (text 2 follows from text 1)", "neutral", "contradiction"]
+
+
+def heldout_choice_records(hd: Path) -> dict[str, list[dict]]:
+    """TREC (coarse labels, 500 test questions) and CB (56 validation pairs) as decider words them; the options are
+    shuffled once per row (seeded by the row index)."""
+    import pyarrow.parquet as pq
+
+    def rec(task, i, state, question, options, gold):
+        q = convert_question(question, options, gold, random.Random(i))
+        return {"id": f"{task}-{i}", "task": task, "state": state.strip(), "questions": [q]}
+
+    trec = jsonl(hd / "trec" / "test.jsonl")
+    names = sorted({r["label_coarse_text"] for r in trec})
+    out = {"trec": [rec("trec", i, r["text"], "What type of answer is this question asking for?", names,
+                        names.index(r["label_coarse_text"])) for i, r in enumerate(trec)]}
+    cb2nli = {0: 0, 1: 2, 2: 1}      # super_glue cb: 0 entailment, 1 contradiction, 2 neutral -> NLI list order
+    cb = [r for f in sorted((hd / "cb" / "cb").glob("validation-*.parquet")) for r in pq.read_table(f).to_pylist()]
+    out["cb"] = [rec("cb", i, f"Text 1: {r['premise']}\nText 2: {r['hypothesis']}",
+                     "What is the logical relation between text 1 and text 2?", NLI, cb2nli[int(r["label"])])
+                 for i, r in enumerate(cb)]
+    return out
+
+
 def knowledge_records(name: str, rows) -> list[dict]:
     out = []
     for r in rows:
@@ -189,11 +212,7 @@ def main():
     ev["wanli"] = bank_file_to_records([hd / "wanli" / "wanli256.jsonl"], None)[0]
     ev["semif_authored"] = bank_file_to_records([hd / "semif_authored" / "authored144.jsonl"], None)[0]
     ev["semif_perturbations"] = bank_file_to_records([hd / "semif_perturbations" / "perturbations108.jsonl"], None)[0]
-    full = jsonl(E / "decider_heldout" / "heldout.jsonl")        # decider's TREC and CB are the paper's sources
-    ev["trec"] = [r for r in full if r["task"] == "trec"]
-    ev["cb"] = [r for r in full if r["task"] == "cb"]
-    ev["decider_heldout"] = [{k: v for k, v in r.items() if k != "_index"}
-                             for r in jsonl(E / "decider_heldout" / "sample_7800.jsonl")]
+    ev.update(heldout_choice_records(hd))
     for name, n in (("boolq", 500), ("mmlu", 1200), ("mmlu_pro", 800), ("arc_challenge", 600), ("winogrande", 500),
                     ("sciq", 400)):
         ev[name] = knowledge_records(name, jsonl(E / "knowledge" / name / f"sample_{n}.jsonl"))

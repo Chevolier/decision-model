@@ -9,7 +9,7 @@
 # One container per GPU runs scripts/predict_decision_sets.py on its shard of every set (one model load), then
 # scripts/score_decision_sets.py writes report.md and report.json. Environment: IMAGE, MOUNT (as in training),
 # GPU_IDS (default 0..gpus-1), SETS (default val.jsonl, val_hard.jsonl and extra/*.jsonl when they exist, and every
-# eval/*.jsonl; extra/ holds calibration sets such as decider_heldout_rest.jsonl), SKIP_SCORE=1 (only predict, for sets
+# eval/*.jsonl; extra/ holds optional calibration sets), SKIP_SCORE=1 (only predict, for sets
 # scored elsewhere, e.g. DecisionPivot).
 set -euo pipefail
 

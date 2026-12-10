@@ -4,7 +4,7 @@
 # but did not release are listed in docs/data.md, not downloaded.
 #
 #   scripts/fetch_jeff_data.sh            # everything
-#   scripts/fetch_jeff_data.sh eval       # one step: train | eval | decider | val | sample
+#   scripts/fetch_jeff_data.sh eval       # one step: train | eval | val | sample
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 PY="${PY:-python3}"
@@ -54,27 +54,18 @@ evaluate() {
   hfget allenai/sciq 2c94ad3e1aafab77146f384e23536f97a4849815 $K/sciq --include "data/test-*"
 }
 
-decider() {
-  # decider's held-out tasks, every eval row, from our local decider build (scripts/build_decider_data.sh). The paper
-  # used 7,800 items of 29 tasks (Jeff 1.1: 1,500); its per-task sample is not published.
-  local D=data/eval/decider_heldout tmp
-  tmp=$(mktemp -d)
-  $PY scripts/decider_to_swift.py --mixture data/decider/mixture_full.pkl --out "$tmp" --train_examples 0 --val_per_task 1000000
-  mkdir -p $D && mv "$tmp/heldout.jsonl" "$tmp/stats.json" $D/ && rm -rf "$tmp"
-}
-
 val() {
   # Jeff's 3,884-question validation set is not released. This builds a stand-in from DecisionBank (see the script).
   $PY -I scripts/make_jeff_val.py --bank data/train/DecisionBank/data/DecisionBank-625k --out data/val/DecisionBank-heldout
 }
 
 sample() {
-  # Stratified samples at the paper's sizes (decider held-out 7,800; knowledge sets), next to the full files
+  # Stratified samples of the knowledge sets at the paper's sizes, next to the full files
   $PY -I scripts/sample_eval_sets.py
 }
 
-[ $# -gt 0 ] || set -- train eval decider val sample
+[ $# -gt 0 ] || set -- train eval val sample
 for step in "$@"; do
-  case $step in train) train ;; eval) evaluate ;; decider) decider ;; val) val ;; sample) sample ;;
+  case $step in train) train ;; eval) evaluate ;; val) val ;; sample) sample ;;
     *) echo "unknown step $step" >&2; exit 2 ;; esac
 done

@@ -1,1 +1,1 @@
-"""Decision records: decider examples and OpenDecisions items converted into ms-swift decision records."""
+"""Decision records: Jev requests and multiple-choice questions converted into ms-swift decision records."""

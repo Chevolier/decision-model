@@ -77,7 +77,7 @@ Everything else lives in this repository, outside ms-swift:
 | File | Role |
 |---|---|
 | `scripts/jeff_to_swift.py`, `decision_records/swift_records.py` | convert DecisionBank and the evaluation sets into ms-swift decision records |
-| `scripts/swift_decider_plugin.py` | `--external_plugins` file that registers the datasets `decider_train`, `decider_val`, `decider_heldout` and `opendecisions` |
+| `scripts/swift_decider_plugin.py` | `--external_plugins` file that registers the datasets `decider_train`, `decider_val` (from `data/jeff_swift`; the names are historical) and `opendecisions` |
 | `scripts/train_swift_decision.sh`, `scripts/run_jeff_experiment.sh` | launch `swift sft` on every GPU inside the image; train and then evaluate |
 | `scripts/eval_decision_suite.sh`, `scripts/predict_decision_sets.py`, `scripts/score_decision_sets.py` | the evaluation suite ([evaluation.md](evaluation.md)) |
 | `scripts/predict_swift_decision.py` | OpenDecisions predictions in `score.py`'s format |
