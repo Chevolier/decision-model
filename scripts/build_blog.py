@@ -1,10 +1,13 @@
-"""Draft the AWS China blog post (Chinese) on training a high-ranking decision model from Gemma-4-31B-it, as a Word file.
+"""Draft the AWS China blog post (Chinese) on training and serving the decision model on AWS, as a Word file.
 
     python3 scripts/build_blog.py --out outputs/blog
 
 Writes <out>/gemma4_31b_decision_model_blog.docx and the figures it embeds (<out>/figures/*.png). The layout follows
 the AWS China blog (aws.amazon.com/cn/blogs/china): 摘要, 目录, numbered sections, figure captions "[图 N：...]",
 总结, 参考资料, the China-region disclaimer and 本篇作者.
+
+The numbers come from README.md, docs/evaluation.md, docs/sagemaker.md and docs/trn2_deployment.md. Fill DECISIONPIVOT
+once the DecisionPivot run is scored.
 """
 import argparse
 from pathlib import Path
@@ -24,30 +27,59 @@ from docx.shared import Cm, Pt, RGBColor
 ZH_FONT_FILE = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
 NAVY, ORANGE, BLUE, TEAL, GREY, GREEN = "#232F3E", "#FF9900", "#007DBC", "#00A0C8", "#7F8C8D", "#1D8900"
 
-EXAMPLE_JSON = """{"state": {"account": {"plan": "eu_strict"},
-           "policy": "Policy R-7: eu_strict 账户只能使用自托管模型 aegis_local ...",
-           "conversation": [{"role": "user", "content": "请设计一个无锁环形缓冲区 ..."}]},
+# DecisionPivot v1.1 for jeff_gemma4_31b_j11_ce/checkpoint-800: None while the run is pending, else
+# {"core_acc": ..., "pair_acc": ..., "auto_at_5": ..., "reference": ...} (percent).
+DECISIONPIVOT = None
+
+EXAMPLE_JSON = """{"id": "t1",
+ "state": {"ticket": "My card was charged twice for order #4411."},
  "question": {"type": "choice",
-   "instructions": "Under policy R-7, which route must this request take?",
-   "criteria": {"aegis_local": "self-hosted model", "cloud_general": "...",
-                "cloud_frontier": "...", "external_expert": "..."}}}
-输出：{"aegis_local": 0.94, "cloud_general": 0.03, "cloud_frontier": 0.02, "external_expert": 0.01}"""
+              "instructions": "Which team should handle this ticket?",
+              "criteria": {"billing": "payments, refunds, charges",
+                           "shipping": "delivery and tracking",
+                           "technical": "app or website problems"}}}
+→ {"id": "t1", "kind": "choice", "keys": ["billing", "shipping", "technical"],
+   "probs": [0.993, 0.001, 0.006], "answer": "billing"}"""
 
-DATA_CMDS = """scripts/fetch_jeff_data.sh                       # 下载并固定版本：data/train、data/val、data/eval
-python3 scripts/jeff_to_swift.py --out data/jeff_swift   # 转成 ms-swift decision 记录
-python3 scripts/make_decider_calibration.py      # 选择题温度的校准集"""
+SETUP_CMDS = """export SAGEMAKER_ROLE_ARN=<SageMaker 执行角色 ARN>
+B=s3://sagemaker-us-east-1-<account>/decision-model
+scripts/fetch_jeff_data.sh train          # DecisionBank，约 1.8 GB
+python3 -I scripts/make_jeff_val.py \\
+    --bank data/train/DecisionBank/data/DecisionBank-625k \\
+    --out data/val/DecisionBank-heldout    # 3,884 条验证集
+python3 scripts/jeff_to_swift.py --out data/jeff_swift --train_only
+aws s3 cp --recursive data/jeff_swift $B/data/jeff_swift/
+aws s3 sync ~/models/Qwen3.5-2B $B/models/Qwen3.5-2B/
+DOCKER="sudo docker" sagemaker/build_and_push.sh v3   # → ECR 镜像"""
 
-TRAIN_CMD = r"""PER_DEVICE=4 EVAL_BATCH=4 EVAL_STEPS="400 800 1200 1500" \
-scripts/run_jeff_experiment.sh /path/to/gemma-4-31B-it jeff_gemma4_31b_j11_s2 \
-    --max_steps 1500 --warmup_steps 250 \
-    --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' \
-    --learning_rate 2e-5 --group_by_length true --seed 2 \
-    --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'"""
+TRAIN_CMD = r"""python sagemaker/submit_training_job.py \
+    --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
+    --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/Qwen3.5-2B/" \
+    --data-s3  "s3://sagemaker-{region}-{account}/decision-model/data/jeff_swift/" \
+    --instance-type us-east-1/ml.p5.48xlarge:16,us-east-1/ml.p4de.24xlarge:16 \
+    --race --job-name decision-qwen35-2b -- --group_by_length true"""
 
-EVAL_CMD = r"""scripts/eval_decision_suite.sh --model /path/to/gemma-4-31B-it \
-    --adapters checkpoints/jeff_gemma4_31b_j11_s2/v0-<date>/checkpoint-1500 \
-    --template generic_decision_chat --batch-size 4 \
-    --out outputs/jeff_eval/jeff_gemma4_31b_j11_s2/checkpoint-1500"""
+GEMMA_ARGS = r"""-- --group_by_length true --max_steps 1500 --warmup_steps 250 \
+   --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' \
+   --learning_rate 2e-5 --loss_type scoring \
+   --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'"""
+
+DEPLOY_CMD = r"""python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
+    --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
+    --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ \
+    --base-model-s3 $B/models/Qwen3.5-2B/ --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
+python sagemaker/test_endpoint.py --endpoint decision-qwen35-2b --region us-east-1 \
+    --val-file data/jeff_swift/val.jsonl --n 512
+python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete"""
+
+TRN2_CMD = r"""VENV=/opt/aws_neuronx_venv_pytorch_inference_vllm_0_32_0_1_3_0     # Neuron DLAMI 自带
+sudo $VENV/bin/pip install --no-deps --no-build-isolation -e neuron/gemma4   # Gemma 4 的 vLLM Neuron 模型
+$VENV/bin/python neuron/merge_lora.py --base ~/models/gemma-4-31B-it \
+    --adapter <checkpoint> --out ~/models/gemma4-31b-decision         # LoRA 合并进基座权重
+neuron/serve_gemma4_decision.sh ~/models/gemma4-31b-decision          # TP=4，OpenAI 兼容接口，端口 8000
+$VENV/bin/python neuron/decision_client.py --model ~/models/gemma4-31b-decision \
+    --head ~/models/gemma4-31b-decision/scoring_head.json --out outputs/neuron/od
+$VENV/bin/python neuron/bench_decision.py --model ~/models/gemma4-31b-decision --out outputs/neuron/bench"""
 
 
 # ---------------------------------------------------------------------------------------------------- figures
@@ -59,56 +91,59 @@ def _font():
     plt.rcParams["axes.unicode_minus"] = False
 
 
-def fig_architecture(path):
-    fig, ax = plt.subplots(figsize=(11, 3.2), dpi=200)
-    ax.set_xlim(0, 11); ax.set_ylim(0, 3.2); ax.axis("off")
+def _box(ax, x, y, w, h, text, color, size=9.5):
+    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.05", fc=color, ec="none"))
+    ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", color="white", fontsize=size, weight="bold",
+            linespacing=1.4)
+
+
+def _arrow(ax, x0, y0, x1, y1):
+    ax.annotate("", xy=(x1, y1), xytext=(x0, y0), arrowprops=dict(arrowstyle="-|>", color="#555", lw=1.6))
+
+
+def fig_readout(path):
+    fig, ax = plt.subplots(figsize=(11, 3.0), dpi=200)
+    ax.set_xlim(0, 11); ax.set_ylim(0, 3.0); ax.axis("off")
     boxes = [(0.2, "状态 + 题目\nchoice / yes-no\n/ score", BLUE),
-             (2.4, "SemIf 聊天提示词\nJSON\n选项字母 A–Z", TEAL),
-             (4.6, "Gemma-4-31B-it\n+ LoRA\n一次前向", NAVY),
-             (6.8, "最后位置的\n字母 logits\n+ 偏置", ORANGE),
+             (2.4, "聊天提示词\n选项写在\n字母 A–Z 后", TEAL),
+             (4.6, "大模型 + LoRA\n一次前向\n（不生成）", NAVY),
+             (6.8, "最后位置的\n字母 logits\n+ 训练的偏置", ORANGE),
              (9.0, "÷ 题型温度 T\nsoftmax\n→ 选项概率", GREEN)]
     for x, text, color in boxes:
-        ax.add_patch(FancyBboxPatch((x, 1.0), 1.8, 1.3, boxstyle="round,pad=0.05", fc=color, ec="none"))
-        ax.text(x + 0.9, 1.65, text, ha="center", va="center", color="white", fontsize=9.5, weight="bold", linespacing=1.4)
+        _box(ax, x, 0.9, 1.8, 1.3, text, color)
     for x in (2.05, 4.25, 6.45, 8.65):
-        ax.annotate("", xy=(x + 0.3, 1.65), xytext=(x, 1.65), arrowprops=dict(arrowstyle="-|>", color="#555", lw=1.8))
-    ax.text(5.5, 0.45, "训练：soft 交叉熵 + 0.5 × RPS（仅打分题）     校准：验证集按题型拟合温度 + 难题数据重拟合选择题温度",
+        _arrow(ax, x, 1.55, x + 0.3, 1.55)
+    ax.text(5.5, 0.35, "训练：对每道题的目标分布做交叉熵（LoRA r32，偏置一起训练）     校准：在验证集上按题型拟合温度",
             ha="center", fontsize=10, color="#333")
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
 
-def fig_temperature(path):
-    """OpenDecisions per seed and soup, for each temperature case."""
-    runs = ["种子 0", "种子 1", "种子 2", "3 个种子的 LoRA 汤"]
-    cases = [("不做温度缩放", [86.50, 86.63, 87.30, 87.13], GREY), ("验证集按题型温度", [86.50, 87.03, 87.56, 87.30], BLUE),
-             ("+ 验证集 hard 档重拟合选择题温度", [86.69, 87.63, 88.00, 87.79], TEAL),
-             ("+ decider 未用样本重拟合选择题温度", [87.18, 87.57, 88.67, 88.06], ORANGE)]
-    fig, ax = plt.subplots(figsize=(9, 4.2), dpi=200)
-    w = 0.2
-    for k, (name, vals, color) in enumerate(cases):
-        xs = [i + (k - 1.5) * w for i in range(len(runs))]
-        ax.bar(xs, vals, w, label=name, color=color)
-        for x, v in zip(xs, vals):
-            ax.text(x, v + 0.05, f"{v:.1f}", ha="center", fontsize=7.5)
-    ax.axhline(89.0, color="#C0392B", ls="--", lw=1); ax.text(3.45, 89.05, "Jeff-1.1-Large 89.0", color="#C0392B", fontsize=8.5, ha="right")
-    ax.set_xticks(range(len(runs))); ax.set_xticklabels(runs); ax.set_ylim(85.5, 89.6)
-    ax.set_ylabel("OpenDecisions Capability"); ax.legend(fontsize=8, loc="upper left", ncol=2)
-    for s_ in ("top", "right"):
-        ax.spines[s_].set_visible(False)
+def fig_pipeline(path):
+    fig, ax = plt.subplots(figsize=(11, 3.6), dpi=200)
+    ax.set_xlim(0, 11); ax.set_ylim(0, 3.6); ax.axis("off")
+    _box(ax, 0.1, 1.35, 1.9, 1.0, "Amazon S3\n数据 + 基座模型", GREY)
+    _box(ax, 2.5, 1.35, 2.2, 1.0, "SageMaker 训练作业\n（多实例类型竞速）", NAVY)
+    _box(ax, 5.2, 1.35, 1.9, 1.0, "Amazon S3\nLoRA 检查点", GREY)
+    _box(ax, 7.8, 2.35, 3.0, 1.0, "SageMaker 实时端点\nGPU，ms-swift 推理", BLUE)
+    _box(ax, 7.8, 0.35, 3.0, 1.0, "Amazon EC2 trn2.3xlarge\nvLLM Neuron（LoRA 合并后）", ORANGE)
+    _box(ax, 2.5, 0.05, 2.2, 0.8, "Amazon ECR\n训练 + 推理同一镜像", TEAL, size=8.5)
+    _arrow(ax, 2.0, 1.85, 2.5, 1.85); _arrow(ax, 4.7, 1.85, 5.2, 1.85)
+    _arrow(ax, 7.1, 2.0, 7.8, 2.8); _arrow(ax, 7.1, 1.7, 7.8, 0.9)
+    _arrow(ax, 3.6, 0.85, 3.6, 1.35)
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
 
 def fig_leaderboard(path):
-    rows = [("Jeff-1.1-Large（31B）", 89.0), ("本文：Gemma-4-31B-it", 88.7), ("StartLux-Decision v1.1 27B", 88.5),
+    rows = [("Jeff-1.1-Large（31B）", 89.0), ("StartLux-Decision v1.1 27B", 88.5), ("本文：Gemma-4-31B-it + LoRA", 87.5),
             ("Jeff-1.1-Qwen-27B", 86.8), ("Jeff-1.1-Medium（12B）", 85.0), ("vLLM-SR d3（27B）", 84.5),
             ("Amos-1-Large（27B）", 84.1), ("StartLux-Decision v1.1 4B", 82.2), ("pplx-decider v1.1 27B", 81.3),
             ("Jev 1.13.0（闭源 API）", 80.1), ("Jeff-1.1-Qwen-4B", 79.3), ("Wald-4B v2.0", 77.1)]
     rows = rows[::-1]
     fig, ax = plt.subplots(figsize=(8, 5), dpi=200)
     colors = [ORANGE if n.startswith("本文") else BLUE for n, _ in rows]
-    ax.barh([n for n, _ in rows], [v for _, v in rows], color=colors)
+    ax.barh([n for n, _ in rows], [v for _, v in rows], color=colors, height=0.7)
     for i, (_, v) in enumerate(rows):
-        ax.text(v + 0.15, i, f"{v:.1f}", va="center", fontsize=9)
+        ax.text(v + 0.15, i, f"{v:.1f}", va="center", fontsize=9, color="#333")
     ax.set_xlim(70, 92); ax.set_xlabel("OpenDecisions Capability（单次前向，不推理）")
     for s_ in ("top", "right"):
         ax.spines[s_].set_visible(False)
@@ -116,25 +151,23 @@ def fig_leaderboard(path):
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
 
-def fig_ablation(path):
-    rows = [("零样本 → LoRA 训练 800 步（验证集温度）", 7.6, ORANGE),
-            ("训练数据：decider 混合数据 → DecisionBank-260k（400 步）", 4.3, ORANGE),
-            ("选择题温度：验证集 → decider 未用样本（3 个种子均值）", 0.8, ORANGE),
-            ("损失：仅交叉熵 → 交叉熵 + 0.5·RPS", 0.6, GREY),
-            ("3 个种子的 LoRA 汤 vs 种子均值", 0.3, GREY),
-            ("读出头：Jeff 残差头 / 指针头 → 字母读出", 0.0, GREY),
-            ("字母偏置：去掉 → 保留", -0.5, GREY)]
-    fig, ax = plt.subplots(figsize=(8.8, 4.0), dpi=200)
-    names = [n for n, _, _ in rows][::-1]; vals = [v for _, v, _ in rows][::-1]; colors = [c for _, _, c in rows][::-1]
-    ax.barh(names, vals, color=colors)
-    for i, v in enumerate(vals):
-        ax.text(v + (0.12 if v >= 0 else -0.12), i, f"{v:+.1f}", va="center", ha="left" if v >= 0 else "right", fontsize=9)
-    ax.axvspan(-0.75, 0.75, color="#C0392B", alpha=0.08)
-    ax.text(0.8, len(rows) - 0.45, "灰色：在不同随机种子的波动（±0.75，种子间相差 1.5）以内", color="#C0392B", fontsize=8.5)
-    ax.axvline(0, color="#555", lw=0.8); ax.set_xlim(-1.5, 9)
-    ax.set_xlabel("OpenDecisions Capability 变化（Gemma-4-31B-it）")
+def fig_trn2_latency(path):
+    tokens = [128, 256, 512, 1024, 2048, 4000]
+    series = [("预填充桶 128…2048（默认）", [166, 194, 260, 393, 699, 1392], ORANGE, "o"),
+              ("仅 512 一个桶", [263, 259, 258, 516, 1026, 2045], BLUE, "s")]
+    fig, ax = plt.subplots(figsize=(8, 4.2), dpi=200)
+    for name, ms, color, marker in series:
+        ax.plot(tokens, ms, color=color, lw=2, marker=marker, ms=6, label=name)
+        ax.text(tokens[-1] * 1.06, ms[-1], f"{ms[-1]} ms", va="center", fontsize=9, color="#333")
+    for t, v in zip(tokens[:3], series[0][1][:3]):
+        ax.text(t, v - 95, f"{v}", ha="center", fontsize=8.5, color="#333")
+    ax.set_xscale("log", base=2); ax.set_xticks(tokens); ax.set_xticklabels([str(t) for t in tokens])
+    ax.set_xlim(100, 6000); ax.set_ylim(0, 2300)
+    ax.set_xlabel("提示词长度（token）"); ax.set_ylabel("单次决策延迟 p50（ms）")
+    ax.legend(fontsize=9, loc="upper left", frameon=False)
     for s_ in ("top", "right"):
         ax.spines[s_].set_visible(False)
+    ax.grid(axis="y", alpha=0.3)
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
 
@@ -153,11 +186,18 @@ def set_font(run, size=None, bold=None, color=None, mono=False):
         run.font.color.rgb = RGBColor.from_string(color.lstrip("#"))
 
 
+def runs(p, text, size=11, bold=None, color=None):
+    """Add text to a paragraph: **bold** and `code` (monospace)."""
+    for i, part in enumerate(text.split("**")):
+        for j, piece in enumerate(part.split("`")):
+            if piece:
+                set_font(p.add_run(piece), size=size if j % 2 == 0 else size - 1, bold=(i % 2 == 1) or bold,
+                         color=color, mono=(j % 2 == 1))
+
+
 def para(doc, text, size=11, bold=None, color=None, align=None, space_after=6, style=None):
     p = doc.add_paragraph(style=style)
-    for i, part in enumerate(text.split("**")):
-        if part:
-            set_font(p.add_run(part), size=size, bold=(i % 2 == 1) or bold, color=color)
+    runs(p, text, size=size, bold=bold, color=color)
     p.paragraph_format.space_after = Pt(space_after)
     p.paragraph_format.line_spacing = 1.3
     if align:
@@ -207,15 +247,16 @@ def table(doc, rows, widths=None, size=9.5):
     t = doc.add_table(rows=len(rows), cols=len(rows[0]))
     t.style = "Table Grid"
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
+    if widths:
+        t.autofit = False
+        for c, w in enumerate(widths):
+            t.columns[c].width = Cm(w)
     for r, row in enumerate(rows):
         for c, val in enumerate(row):
             cell = t.cell(r, c)
             cell.text = ""
             p = cell.paragraphs[0]
-            for i, part in enumerate(str(val).split("**")):
-                if part:
-                    set_font(p.add_run(part), size=size, bold=(r == 0) or (i % 2 == 1),
-                             color="FFFFFF" if r == 0 else None)
+            runs(p, str(val), size=size, bold=True if r == 0 else None, color="FFFFFF" if r == 0 else None)
             if r == 0:
                 shade(cell._tc, "232F3E")
             elif r % 2 == 0:
@@ -232,14 +273,24 @@ def figure(doc, path, caption, width_cm=16):
     para(doc, f"[{caption}]", size=9.5, color="#5F6B7A", align=WD_ALIGN_PARAGRAPH.CENTER)
 
 
+def _dp_cells():
+    if DECISIONPIVOT is None:
+        return "【评测进行中】", "【评测进行中】"
+    d = DECISIONPIVOT
+    return f"**{d['core_acc']:.1f}** / {d['pair_acc']:.1f} / {d['auto_at_5']:.1f}", f"{d['reference']:.1f}"
+
+
 def build(out: Path):
     out.mkdir(parents=True, exist_ok=True)
     figs = out / "figures"; figs.mkdir(exist_ok=True)
+    for old in figs.glob("*.png"):
+        old.unlink()
     _font()
-    fig_architecture(figs / "fig1_architecture.png")
-    fig_temperature(figs / "fig2_temperature.png")
-    fig_leaderboard(figs / "fig3_leaderboard.png")
-    fig_ablation(figs / "fig4_ablation.png")
+    fig_readout(figs / "fig1_readout.png")
+    fig_pipeline(figs / "fig2_pipeline.png")
+    fig_trn2_latency(figs / "fig3_trn2_latency.png")
+    fig_leaderboard(figs / "fig4_leaderboard.png")
+    dp_core, dp_ref = _dp_cells()
 
     doc = Document()
     sec = doc.sections[0]
@@ -247,213 +298,181 @@ def build(out: Path):
     st = doc.styles["Normal"]; st.font.name = "Calibri"; st.element.rPr.rFonts.set(qn("w:eastAsia"), "等线")
 
     t = doc.add_heading(level=0)
-    set_font(t.add_run("基于 Gemma-4-31B-it 训练排名第二的决策模型：一次前向输出校准概率的数据、训练与校准实践"), size=20, bold=True, color=NAVY)
-    para(doc, "by 【作者】 on 【日期】 in Artificial Intelligence, Amazon EC2, Generative AI", size=9.5, color="#5F6B7A")
-    para(doc, "**摘要：**本文介绍如何在 Amazon Elastic Compute Cloud（Amazon EC2）GPU 实例上，用 LoRA 微调 Gemma-4-31B-it，"
-              "得到一个“一次前向、一个输出 token”就能给出每个选项校准概率的决策模型。我们从公开的 DecisionBank 数据、"
-              "SemIf 聊天提示词、字母读出头、soft 交叉熵 + RPS 损失，到训练后的按题型温度校准，逐步复现了完整流程。"
-              "最终模型在 OpenDecisions 基准上取得 88.7 的 Capability，在不推理的单次前向系统中排名第二，仅比 Jeff-1.1-Large（89.0）低 0.3，"
-              "其中 Intelligence 83.7 已高于后者；单次训练在 8 卡 H200 上约 5.5 小时。")
+    set_font(t.add_run("在亚马逊云科技上训练与部署 Jev 式决策模型"), size=20, bold=True, color=NAVY)
+    para(doc, "by 【作者】 on 【日期】 in Amazon SageMaker AI, AWS Trainium, Generative AI", size=9.5, color="#5F6B7A")
+    para(doc, "**摘要：**决策模型读入一段状态和一道有类型的题目（多选一、是/否、或在量表上打分），用一次前向、一个输出 token "
+              "给出每个选项的校准概率。本文介绍如何用 Amazon SageMaker AI 训练作业以 LoRA 微调开源大模型得到这样的模型，"
+              "如何用 SageMaker 实时端点或 AWS Trainium2（Amazon EC2 trn2.3xlarge + vLLM Neuron）部署它，"
+              "以及它在 OpenDecisions、JevBench 公开集和 DecisionPivot 三个基准上的表现。我们最好的模型基于 Gemma-4-31B-it，"
+              "在 OpenDecisions 上 Capability 为 87.5（选择题温度在留出数据上重新拟合后为 88.5），JevBench 公开集为 83.7；"
+              "在一块 Trainium2 芯片上，单次决策在 512 个 token 的提示下约 260 ms，每小时可处理约 1.3 万道 OpenDecisions 规模的题目。")
 
     para(doc, "**目录**", size=11)
-    for i, s_ in enumerate(["概述", "决策模型与评测指标", "方案架构", "环境与数据准备", "模型训练", "评测与温度校准",
-                            "实验结果与消融", "为什么不用强化学习", "生产使用建议", "总结", "参考资料"], 1):
+    for i, s_ in enumerate(["Jev 式决策模型简介", "方案架构", "在 SageMaker 上训练", "部署到 SageMaker 实时端点",
+                            "部署到 AWS Trainium2 与推理速度", "基准测试结果", "总结", "参考资料"], 1):
         para(doc, f"{i:02d}  {s_}", size=10.5, space_after=1)
 
-    # 1 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "1. 概述", 1)
-    para(doc, "在客服路由、合规检查、工单分级、工具选择等场景中，业务系统需要的往往不是一段生成的文字，而是“在几个选项中选哪一个、"
-              "有多大把握”。这类“决策模型”（decision model）要求：")
-    bullet(doc, "**一次前向、一个 token：**不生成文本，延迟低、成本可控，状态前缀可以缓存。")
-    bullet(doc, "**每个选项都有概率，而且是校准的：**下游策略会用概率设阈值、做兜底，0.9 的置信度应当大约 90% 正确。")
-    bullet(doc, "**题型统一：**单选（choice，2–26 个命名选项）、是否（yes/no）和打分（score，有序等级）三类题目用同一个模型回答。")
-    para(doc, "这一范式由 TypeSafe 的 Jev 系列 API 推广，开源社区随后出现了 Jeff（arXiv 2610.17205）等开源实现，并有公开基准 "
-              "OpenDecisions 和 JevBench。本文给出一个基于 Gemma-4-31B-it 的完整实践，关键结果如下：")
-    table(doc, [["项目", "结果"],
-                ["基座模型", "Gemma-4-31B-it（LoRA r32，语言模型各层的注意力与 MLP 投影）"],
-                ["训练数据", "DecisionBank-260k（261,561 道题）"],
-                ["训练算力与时间", "8 × NVIDIA H200（Amazon EC2 P5en），1,500 步约 5.5 小时"],
-                ["OpenDecisions Capability", "**88.7**（Intelligence 83.7 / Calibration 93.7；零样本基座模型 79.9）"],
-                ["排名", "单次前向系统第 2：Jeff-1.1-Large 89.0，StartLux-Decision 27B 88.5，Jev 1.13（闭源 API）80.1"]],
-          widths=[4.5, 11.5])
-    para(doc, "同一套方法也适用于更小的模型：Qwen3.5-9B 约 1.5 小时训练即可达到 80.9，Qwen3.5-4B 达到 78.4。")
+    para(doc, "**相关产品：**Amazon SageMaker AI — 托管的模型训练与实时推理；AWS Trainium — 面向生成式 AI 的自研加速芯片"
+              "（Amazon EC2 Trn2 实例）；Amazon S3；Amazon ECR。")
 
-    # 2 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "2. 决策模型与评测指标", 1)
-    heading(doc, "2.1 Jev 式决策：输入与输出", 2)
-    para(doc, "一次决策的输入是一个状态（文本、JSON 记录或对话）和一道带类型的题目，输出是每个选项的概率。例如：")
+    # 1 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "1. Jev 式决策模型简介", 1)
+    para(doc, "很多业务环节需要的不是一段生成的文字，而是一个可以直接用于自动化的判断：工单该派给哪个团队、"
+              "两个问题是否在问同一件事、一条评价有多正面。Jev 是这类“决策 API”的代表：输入状态（文本、JSON 记录或一段对话）"
+              "和一道题，输出每个选项的概率。题目有三种类型：")
+    bullet(doc, "**choice**：从 N 个选项中选一个；")
+    bullet(doc, "**noul**（是/否）：输出 P(是)；")
+    bullet(doc, "**score**：在有序量表（例如“非常负面”到“非常正面”）上给出每一档的概率。")
+    para(doc, "下面是一个请求和返回的例子（与本文 SageMaker 端点的接口一致）：")
     code(doc, EXAMPLE_JSON)
-    heading(doc, "2.2 OpenDecisions 的评测指标", 2)
-    para(doc, "OpenDecisions 是包含 2,352 道题（选择 1,178、是否 586、打分 588）的公开基准，按难度分为 easy、standard、hard、judge 四档，"
-              "用官方 score.py 打分：")
-    table(doc, [["指标", "含义"],
-                ["Capability", "(Intelligence + Calibration) / 2，排行榜使用的总分"],
-                ["Intelligence", "按题型、按难度加权的去机会化准确率；打分题按期望等级计分"],
-                ["Calibration", "100 ×（1 − ECE / 0.5），按题型计算；选择题只在 hard 档计算，打分题还包含 RPS"],
-                ["TVD", "129 道有精确目标概率的题上，与真实分布的总变差距离"]], widths=[3.5, 12.5])
-    para(doc, "可以看到，校准占总分的一半，而且选择题的校准只看最难的一档——这一点决定了后文温度校准的做法。"
-              "OpenDecisions 只用于评测和选模型，绝不用于训练或拟合温度。")
+    para(doc, "Geuter 等人在论文 *Releasing the Inner Jev* 中给出了一个简单的开源做法（Jeff 系列模型）：把每个选项写在一个字母后面，"
+              "让模型读完提示词后，只看最后一个位置上各字母的 logits，加上一个可训练的偏置，再除以按题型拟合的温度，经 softmax 得到选项概率。"
+              "整个决策是一次前向、不需要生成，所以延迟低、输出天然是概率，并且可以通过温度校准，让“说 80% 的事情大约 80% 会发生”。")
+    figure(doc, figs / "fig1_readout.png", "图 1：字母读出：一次前向得到每个选项的概率")
+    para(doc, "评测上我们沿用 OpenDecisions 的官方指标：**Capability = (Intelligence + Calibration) / 2**。Intelligence 是按机会校正的准确率"
+              "（0 为随机猜测，100 为全对），Calibration 为 100 ·（1 − ECE / 0.5），两者都按题型和难度档加权平均。")
 
-    # 3 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "3. 方案架构", 1)
-    figure(doc, figs / "fig1_architecture.png", "图 1：一次前向的字母读出决策模型")
-    para(doc, "图 1 展示了整体流程。每个选项都写在一个字母后面（A、B、C……，最多 26 个），三种题型统一处理：是否题固定为 "
-              "“A = 否、B = 是”，打分题从低到高排列。模型只做一次前向，在提示词最后一个位置读出这些字母的对数概率：")
-    code(doc, "p(选项) = softmax_选项( (log P(字母) + b[题型, 槽位]) / T[题型] )")
-    bullet(doc, "**提示词：**沿用 SemIf 的聊天提示词——固定的 system 消息，加上 JSON 形式的 {evidence, criterion, options}，"
-                "套用 Gemma 自带的 chat template 并关闭思考（空的 thought channel）。")
-    bullet(doc, "**读出：**只在每道题的读出位置计算 lm_head（logits_to_keep，Gemma 的 final logit softcapping 照常生效），"
-                "不保留整段序列的词表 logits（Gemma 4 的词表约 26 万），显存和计算开销都很小。")
-    bullet(doc, "**偏置 b：**每个题型、每个字母槽位一个可训练偏置。消融实验显示它几乎不变（≤ 0.006），可以去掉。")
-    bullet(doc, "**温度 T：**训练结束后在验证集上按题型拟合，再用“难题”数据重拟合选择题温度（第 6 节）。")
-    para(doc, "我们在开源 ms-swift 框架的 decision 任务基础上做了扩展（--task_type decision，--model_type generic_decision），"
-              "训练和评测都运行在同一个 Docker 镜像中。")
+    # 2 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "2. 方案架构", 1)
+    para(doc, "训练数据（Jeff 公开的 DecisionBank-260k，约 26 万道题，目标为软标签分布）和基座模型放在 Amazon S3。"
+              "同一个容器镜像（推送到 Amazon ECR）既是训练作业的镜像，也是推理端点的镜像。训练作业把 LoRA 检查点同步回 S3，"
+              "之后可以部署为 SageMaker 实时端点（GPU），或者把 LoRA 合并进基座权重后，用 vLLM Neuron 部署在 Trainium2 上。")
+    figure(doc, figs / "fig2_pipeline.png", "图 2：训练与部署流程")
+    para(doc, "模型侧，我们在开源的 ms-swift 上增加了 decision 任务：`generic_decision_chat` 提示词模板、字母读出头、"
+              "按题目目标分布计算的交叉熵（可选加上打分题的 RPS 项）、训练后按题型拟合温度并写入检查点的 `scoring_head.json`。"
+              "推理服务和离线评测使用同一份代码，因此端点返回的概率与离线评测完全一致。")
 
-    # 4 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "4. 环境与数据准备", 1)
-    heading(doc, "4.1 训练环境", 2)
-    table(doc, [["项目", "配置"],
-                ["计算", "Amazon EC2 p5en.48xlarge（8 × NVIDIA H200 141 GB）；训练时每卡显存约 64 GiB"],
-                ["存储", "Amazon Elastic File System（Amazon EFS），多台实例共享代码、数据、模型和检查点"],
-                ["软件", "Docker 镜像：verl 基础镜像 + transformers 5.17 + ms-swift + flash-linear-attention + tilelang"],
-                ["模型", "Gemma-4-31B-it（在中国区域可从 ModelScope 下载到 Amazon EFS）"]], widths=[3, 13])
-    para(doc, "**部署提示：**p5en 是 NVSwitch 机型，系统自动升级内核或 nvidia-fabricmanager 后，需保证驱动模块与 fabric manager "
-              "版本一致，否则 GPU 不可用（建议对 nvidia-fabricmanager 执行 apt-mark hold）。")
-    code(doc, "docker build -f docker/Dockerfile -t decision-model:latest ms-swift")
-    heading(doc, "4.2 训练、验证与评测数据", 2)
-    table(doc, [["用途", "数据集", "规模", "说明"],
-                ["训练", "DecisionBank-260k（Jeff 1.1 的训练集）", "261,561", "选择 155,652、是否 66,830、打分 39,079；2–16 个选项；目标为概率分布"],
-                ["验证", "从 DecisionBank-625k 按组隔离采样", "3,884", "验证损失与温度拟合"],
-                ["校准", "decider 留出任务中未用于评测的样本", "3,750", "重拟合选择题温度"],
-                ["评测", "OpenDecisions、JevBench public", "2,352、231", "主指标与第二基准"],
-                ["评测", "TREC、CB、WANLI、SemIf、decider 留出集", "共 8,864", "论文中的留出决策集"],
-                ["评测", "BoolQ、MMLU、MMLU-Pro、ARC-C、WinoGrande、SciQ", "4,000", "知识类分层采样"]],
-          widths=[1.8, 5.6, 2.2, 6.4], size=9)
-    para(doc, "训练目标使用 DecisionBank 的 target_distribution（缺失时退化为 label 的 one-hot）。其中 decider 和人工标注部分是"
-              "“50% 原始标签 + 50% Qwen3.8-27B”的混合；由于两者大多一致，71% 的目标是 one-hot，21% 是软分布。")
-    code(doc, DATA_CMDS)
-    para(doc, "**部署提示：**DecisionBank 中大量选项描述重复了选项 id（如“0: 0: …”），转换时需要去掉，否则提示词会出现“name: name”。")
-
-    # 5 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "5. 模型训练", 1)
-    heading(doc, "5.1 启动 LoRA 训练", 2)
+    # 3 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "3. 在 SageMaker 上训练", 1)
+    heading(doc, "3.1 准备数据、模型与镜像", 2)
+    para(doc, "SageMaker 只读取本区域的 S3，所以数据和基座模型需要在每个要使用的区域各放一份。镜像约 45 GB；"
+              "`build_and_push.sh` 先推送 OCI 格式，再改写成端点能接受的 Docker v2 格式：")
+    code(doc, SETUP_CMDS)
+    heading(doc, "3.2 提交训练作业", 2)
+    para(doc, "大 GPU 实例的容量常常是训练的第一道门槛。`submit_training_job.py` 的 `--race` 会把同一个作业同时提交到多个实例类型和区域，"
+              "第一个拿到容量开始运行的作业被保留，其余自动停止。`--instance-type` 中的 `:16` 表示每块 GPU 一次处理的题数，"
+              "梯度累积会保持每步 192 道题不变：")
     code(doc, TRAIN_CMD)
-    para(doc, "脚本在容器内调用 swift sft，关键参数如下：")
-    table(doc, [["参数", "取值", "说明"],
-                ["--task_type / --model_type", "decision / generic_decision", "字母读出头"],
-                ["--template", "generic_decision_chat", "SemIf 聊天提示词，关闭思考"],
-                ["--loss_type", "distill_rps", "soft 交叉熵 + 0.5 × RPS（仅打分题）"],
-                ["--tuner_type", "lora，rank 32，alpha 64", "--target_regex 只选语言模型各层的 q/k/v/o 与 gate/up/down"],
-                ["--learning_rate", "2e-5", "Jeff 1.1 调度：预热 250 步、保持、最后 100 步余弦衰减"],
-                ["batch", "8 GPU × 4 × 6 累积 = 192 题/步", "1,500 步约 1.1 个 epoch"],
-                ["--max_length", "8192（超长样本删除）", "bf16，gradient checkpointing"]],
-          widths=[3.8, 5.2, 7], size=9)
-    para(doc, "**部署提示：**Gemma 4 会连同视觉塔一起加载，用 --target_regex 把 LoRA 限定在语言模型上，否则 all-linear 也会适配"
-              "从不参与文本推理的视觉模块；评测时 batch 设为 4，batch 16 会显存不足。")
-    para(doc, "RPS（Ranked Probability Score）是有序结果的打分规则：把概率放在正确等级相邻的等级上，比放在远处罚得轻，正好对应打分题。")
-    heading(doc, "5.2 按长度分组：训练提速 2.7 倍", 2)
-    para(doc, "DecisionBank 的样本长度极不均匀（中位数 468 字符，p95 为 4,221，最长 37,267）。随机组 batch 时，每个 micro-batch 都要"
-              "补齐到最长样本，50–75% 的计算浪费在 padding 上。打开 --group_by_length 后，ms-swift 先随机打乱，再在每个"
-              "“大批次”内按长度排序，并把相邻样本交错分给各张 GPU，使同一步里各卡的样本长度接近。每步仍是 192 道题，梯度的期望不变。")
-    table(doc, [["Gemma-4-31B-it，每卡 4 题", "随机组 batch", "按长度分组"],
-                ["秒/步", "25.6", "**9.5**"],
-                ["1,500 步训练时间（估算）", "约 10.7 小时", "约 4 小时（实测含验证与保存约 5.5 小时）"]], widths=[6, 5, 5])
+    para(doc, "训练配方（`--` 之后的参数直接传给 `swift sft`，可以覆盖下列默认值）：")
+    table(doc, [["设置", "取值"],
+                ["读出", "字母读出（A–Z），字母偏置与 LoRA 一起训练"],
+                ["LoRA", "rank 32，alpha 64，all-linear"],
+                ["损失", "目标分布上的交叉熵 + 0.5 × RPS（仅打分题）；`--loss_type scoring` 只用交叉熵"],
+                ["批大小 / 步数", "每步 192 道题；默认 800 步，学习率 1e-4"],
+                ["长度", "最长 8192 token，`--group_by_length true` 按长度分组以减少填充"],
+                ["检查点", "每 100 步一个，训练中同步到 `$B/jobs/<job>/checkpoints/`；Spot 中断后自动续训"],
+                ["温度", "训练结束后在验证集上按题型拟合，写入 `scoring_head.json`"]], widths=[3.5, 12.5])
+    para(doc, "训练 Gemma-4-31B-it 时，需要换成 Jeff 1.1 的学习率与调度，并把 LoRA 限制在语言模型上（Gemma 4 会连同视觉塔一起加载）。"
+              "下面是本文最佳模型使用的参数（仅交叉熵，取第 800 步），在 80 GB 显存的 GPU 上每块 GPU 一次处理 4 道题：")
+    code(doc, GEMMA_ARGS)
+    heading(doc, "3.3 实测与经验", 2)
+    bullet(doc, "**参考作业：**Qwen3.5-2B 在 ml.p4de.24xlarge（8× A100 80 GB）上训练 800 步用时 39 分钟，验证集准确率从 0.646 提升到 0.834。")
+    bullet(doc, "**Gemma-4-31B-it：**本文的 31B 结果是用同一配方在 8× H200 的 GPU 实例上训练的，每步约 9.5 秒，一次 1500 步的训练加评测约 5.5 小时；"
+                "在 SageMaker 训练作业中目前只完整跑过 Qwen3.5-2B。")
+    bullet(doc, "**配额与容量：**Service Quotas 控制台显示有配额并不代表 `CreateTrainingJob` 会接受，提交是最可靠的检验，被拒绝的提交不产生费用。"
+                "被接受也不代表有容量：我们的竞速中 p4de 在 4 分钟内开始运行，其他类型等待超过 20 分钟。稳定获得 H100/H200 容量需要提升配额或使用训练计划。")
+    bullet(doc, "**监控：**`aws logs tail /aws/sagemaker/TrainingJobs --log-stream-name-prefix <job> --follow`；第一步约 160 秒（内核编译）。")
+    bullet(doc, "训练作业本身不跑基准评测；检查点可以在 GPU 实例上用 `scripts/eval_decision_suite.sh` 评测。")
 
-    # 6 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "6. 评测与温度校准", 1)
-    heading(doc, "6.1 一键评测", 2)
-    code(doc, EVAL_CMD)
-    para(doc, "评测脚本每张 GPU 起一个容器，对所有评测集分片预测，再统一打分，输出 report.md 和 report.json。")
-    heading(doc, "6.2 按题型温度，以及“用什么数据拟合”", 2)
-    para(doc, "温度缩放是事后进行的：从保存的概率反推出 logits（z = T_served · log p），不需要重新跑模型。零样本的 Gemma-4-31B-it "
-              "原始字母概率极度过度自信（拟合温度 6–10），温度缩放能把 OpenDecisions 从 73.1 拉到 79.9；训练后温度接近 1。"
-              "我们在种子 2 的检查点上比较了不同的拟合方式：")
-    table(doc, [["拟合方式", "选择题温度 T", "OpenDecisions Capability"],
-                ["不做温度缩放", "1.00", "87.30"],
-                ["验证集按题型拟合（Brier / RPS）", "1.02", "87.56"],
-                ["验证集中 hard 档的 192 道选择题（NLL）", "1.16", "88.00"],
-                ["decider 留出任务的未用样本，3,300 道选择题（NLL）", "1.375", "**88.67**"],
-                ["（仅供诊断）直接在 OpenDecisions hard 档上拟合", "1.58", "88.78"]], widths=[8, 3.5, 4.5])
-    para(doc, "训练后的模型在难的选择题上偏自信，而 OpenDecisions 的选择题校准只看 hard 档。DecisionBank 自带的 hard 档对模型"
-              "来说太容易（约 95% 正确），在上面拟合的温度接近 1；decider 的留出任务则和 OpenDecisions 的 hard 档一样偏自信"
-              "（准确率 0.82、平均置信度 0.88），用它拟合选择题温度效果最好，几乎达到直接在测试集上拟合的上限。"
-              "按选项数、输入长度或熵设计的“难度感知温度”没有额外收益。")
+    # 4 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "4. 部署到 SageMaker 实时端点", 1)
+    para(doc, "`deploy_endpoint.py` 把基座模型和 LoRA 检查点组装到 S3，创建模型、端点配置和端点；端点已存在时原地更新、不中断服务；"
+              "遇到容量不足时自动尝试下一个实例类型。创建端点需要 8–25 分钟，主要花在拉取镜像上。端点按小时计费，测试完记得删除：")
+    code(doc, DEPLOY_CMD)
+    para(doc, "推理服务是一个 FastAPI 程序（`GET /ping`、`POST /invocations`，端口 8080）。它用 ms-swift 的 TransformersEngine 加载基座和 LoRA，"
+              "从检查点读取提示词模板和读出头，预热完成后 `/ping` 才返回健康。请求可以是一道题、一个列表或 `{\"instances\": [...]}`，"
+              "每道题返回选项名 `keys`、校准后的概率 `probs` 和最可能的答案 `answer`（见第 1 节的例子）；格式错误返回 HTTP 400。")
+    table(doc, [["指标（Qwen3.5-2B，checkpoint-800，1 台 ml.g6e.xlarge）", "实测"],
+                ["单道题延迟（中位数）", "95 ms"],
+                ["16 道题一批（中位数）", "1.4 s，约 9 道题/秒"],
+                ["验证集 512 道题准确率", "0.820，与离线评测一致"]], widths=[10, 6])
+    para(doc, "服务把模型加载在一块 GPU 上。Gemma-4-31B-it 的 bf16 权重有 62 GB，需要 80 GB 及以上显存的单卡，目前尚未在 SageMaker 端点上部署；"
+              "在多卡实例上，ms-swift 会把模型自动切分到多块 GPU（`device_map=auto`），这条路径目前会在读出头的前向中触发 accelerate 的递归错误。"
+              "对 31B 模型，我们推荐下一节的 Trainium2 方案。")
 
-    # 7 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "7. 实验结果与消融", 1)
-    heading(doc, "7.1 主要结果", 2)
-    figure(doc, figs / "fig2_temperature.png", "图 2：Gemma-4-31B-it 三个随机种子与 LoRA 汤在不同温度校准方式下的 OpenDecisions Capability", width_cm=15)
-    para(doc, "图 2 中，同一配方的三个随机种子之间相差约 1.5 分（decider 温度下 87.2–88.7，均值 87.8），比多数设计改动的影响还大；"
-              "把三个种子的 LoRA 拼接成精确的权重平均（“LoRA 汤”）比种子均值高 0.3，但低于最好的种子。每个检查点用 decider 未用样本"
-              "重拟合选择题温度后都有提升。下表是最好的种子 2 与零样本基座和 Jeff-1.1-Large 的对比：")
-    table(doc, [["评测集", "零样本（验证集温度）", "训练 1,500 步（种子 2）", "Jeff-1.1-Large"],
-                ["OpenDecisions Capability", "79.85", "**88.67**", "89.0"],
-                ["OpenDecisions Intelligence / Calibration", "72.7 / 87.0", "**83.7** / 93.7", "83.5 / 94.5"],
-                ["JevBench public Capability", "73.04", "82.36", "82.2"],
-                ["留出决策集宏平均准确率（6 个）", "0.872", "0.901", "–"],
-                ["知识类平均准确率（6 个）", "0.876", "0.901", "0.896"],
-                ["验证集准确率 / ECE", "0.842 / 0.018", "0.892 / 0.022", "–"]], widths=[5.2, 3.4, 4.2, 3.2])
-    para(doc, "注：Jeff-1.1-Large 的数字来自其模型卡（JevBench 为 231 道公开题，知识类为 6 个数据集宏平均）；本文的留出决策集不含 "
-              "TypeSafe 示例集，因此不直接比较。")
-    heading(doc, "7.2 与排行榜对比", 2)
-    figure(doc, figs / "fig3_leaderboard.png", "图 3：OpenDecisions 排行榜（Jeff-1.1-Large 模型卡，单次前向不推理）与本文模型", width_cm=14)
-    para(doc, "图 3 中，本文的 Gemma-4-31B-it（88.7）在单次前向系统中排名第二，仅比 Jeff-1.1-Large（89.0）低 0.3，高于 StartLux-Decision "
-              "27B（88.5），比闭源的 Jev 1.13（80.1）高 8.6。剩余差距在校准（93.7 vs 94.5），而 Intelligence 已经领先。"
-              "注意：OpenDecisions 上 2 分以内的差异不具备统计显著性；Jeff-1.1-Large 开启推理后可达 92.3，但已不是单次前向。")
-    heading(doc, "7.3 消融实验：哪些设计真正有效", 2)
-    figure(doc, figs / "fig4_ablation.png", "图 4：Gemma-4-31B-it 上各项设计带来的 OpenDecisions 变化", width_cm=15)
-    para(doc, "图 4 汇总了在 Gemma-4-31B-it 上的消融结果（灰色为随机种子波动范围内）：")
-    bullet(doc, "**数据最重要：**同为 400 步，从 decider 的混合数据换成 DecisionBank-260k，OpenDecisions 从 81.2 提升到 85.5；"
-                "在 decider 数据上，从裸提示词换成聊天提示词也从 74.8 提升到 81.2（同时学习率降为 2e-5）。")
-    bullet(doc, "**校准数据比校准方法重要：**选择题温度换成在 decider 未用样本上拟合，3 个种子平均 +0.8；NLL、Brier 等不同目标函数之间差异在 ±0.3 以内。")
-    bullet(doc, "**训练调度：**Jeff 1.1 的调度（预热 250 步、最后 100 步衰减）与我们的长预热调度结果持平；"
-                "“训练完再续训”会重新预热学习率，JevBench 下降约 3 分，应避免。")
-    bullet(doc, "**RPS、LoRA 汤、读出头、字母偏置都在噪声以内：**仅交叉熵比 distill_rps 低 0.6；Jeff 的残差头和 strands-decider 的指针头"
-                "与字母读出持平，指针头没有字母先验，前期落后；去掉字母偏置反而略高。我们保留最简单的字母读出。")
+    # 5 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "5. 部署到 AWS Trainium2 与推理速度", 1)
+    heading(doc, "5.1 部署方式", 2)
+    para(doc, "我们把 Gemma-4-31B-it 部署在一台 trn2.3xlarge 上（1 颗 Trainium2 芯片，LNC=2 时 4 个逻辑 NeuronCore，96 GB HBM，TP=4）。"
+              "一次决策只是一次预填充加一个输出 token：服务端（vLLM Neuron，OpenAI 兼容接口）以 `max_tokens=1` 返回下一个 token 的前 64 个对数概率，"
+              "客户端在主机上套用字母读出头（偏置与温度来自 `scoring_head.json`），公式与 GPU 上的 ms-swift 完全一致。"
+              "客户端直接发送 token id，服务端不重新分词，保证提示词与训练时逐 token 相同。")
+    para(doc, "vLLM Neuron 对这个模型没有 LoRA 路径，所以先用 `merge_lora.py` 把 LoRA 合并进基座权重（float32 计算 W + (α/r)·B·A，以 bf16 分片存储，"
+              "并复制 `scoring_head.json`）：")
+    code(doc, TRN2_CMD)
+    para(doc, "首次启动需要编译计算图，默认的 5 个预填充桶（128、256、512、1024、2048）约 640 秒；之后的启动复用 `~/.cache/vllm/neuron` 中的编译缓存。")
+    heading(doc, "5.2 精度：与 GPU 一致", 2)
+    table(doc, [["OpenDecisions 全集（2,352 题），基座模型零样本", "Capability", "Intelligence", "Calibration"],
+                ["Trainium2（本部署）", "**72.9**", "75.6", "70.1"],
+                ["GPU（ms-swift TransformersEngine，相同提示词）", "72.7", "", ""]], widths=[8, 2.6, 2.6, 2.6])
+    para(doc, "与 CPU 上的 Hugging Face 前向逐题对比 60 道题：56 道的选项概率总变差距离（TVD）小于 1e-3，最大字母对数概率差的中位数为 1.2e-7；"
+              "只有 1 道处于 bf16 精度边界的打分题答案不同。")
+    heading(doc, "5.3 推理速度", 2)
+    figure(doc, figs / "fig3_trn2_latency.png", "图 3：Trainium2 上单次决策延迟随提示词长度的变化（一次一个请求，p50）", width_cm=14)
+    table(doc, [["并发数", "题/秒", "token/秒", "延迟 p50 / p99"],
+                ["1", "3.48", "1,496", "259 / 700 ms"],
+                ["2", "3.60", "1,497", "514 / 1,088 ms"],
+                ["4", "3.60", "1,517", "1,093 / 1,530 ms"],
+                ["8", "3.64", "1,533", "2,121 / 2,947 ms"]], widths=[3, 3, 3, 5])
+    para(doc, "[表：OpenDecisions 提示词上的吞吐（默认预填充桶；提示词平均 425 token，最长 1,730）]", size=9.5, color="#5F6B7A",
+         align=WD_ALIGN_PARAGRAPH.CENTER)
+    bullet(doc, "**每个预填充段有固定开销。**小桶让短提示词更快（128 token 只需 166 ms），大桶让长提示词更快（2,048 token 为 699 ms，"
+                "只用 512 桶时为 1,026 ms）。")
+    bullet(doc, "**并发不增加吞吐。**vLLM Neuron 一次只预填充一个序列，而决策只有预填充，所以请求排队：延迟随并发线性增长，吞吐稳定在约 3.6 题/秒。"
+                "追求延迟时用 1–2 的并发；追求吞吐时保持一个短队列，并按实例数横向扩展。")
+    bullet(doc, "**容量：**一台 trn2.3xlarge 每小时约可处理 1.3 万道 OpenDecisions 规模的题目。")
+    bullet(doc, "**提升空间：**512 token 用时 260 ms 约为芯片 bf16 峰值的 20%。Gemma 4 的注意力头维度（256 和 512）超出当前 NKI 注意力内核支持的 128，"
+                "注意力走的是 PyTorch 实现；FP8 权重、把多个短决策打包进一个预填充段，都是后续可以提速的方向。")
+    para(doc, "说明：以上精度和速度都是用基座模型（零样本读出头）测得的。速度与是否微调无关；LoRA 合并脚本目前只在合成权重上做过单元测试，"
+              "部署训练好的检查点前，建议先在 GPU 上对比几道题的预测。")
 
-    # 8 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "8. 为什么不用强化学习", 1)
-    para(doc, "对于“一个 token 的决策”，常见的强化学习奖励反而会破坏校准：")
-    bullet(doc, "**准确率奖励：**期望奖励 Σ p(a)·r(a) 对 p 是线性的，最优解在单纯形的顶点上，策略会变成 one-hot。"
-                "在一道正确率 60% 的题上，模型最终给出 1.0 的置信度。")
-    bullet(doc, "**Brier 类奖励：**只告诉模型“错了多少”，不告诉方向；在是否题上期望更新恒为 0，在 3 个以上选项时会远离最优答案。")
-    bullet(doc, "**模拟结果：**真实分布 η = (0.6, 0.3, 0.1) 时，SFT（交叉熵或 Brier）收敛到 (0.59, 0.31–0.32, 0.09–0.10)；"
-                "准确率奖励和组合奖励收敛到 (≈1, 0, 0)；仅 Brier 奖励收敛到 (0, 0.5, 0.5)。")
-    para(doc, "因为一次前向已经给出了全部选项的概率，用真分（proper scoring rule）做 SFT 就是精确的目标；强化学习只适合 SFT 无法表达的"
-              "奖励（裁判模型打分、延迟结果、动作成本），并且应当同时保留对完整分布的真分损失和对 SFT 模型的 KL 约束。")
+    # 6 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "6. 基准测试结果", 1)
+    para(doc, "最佳检查点：Gemma-4-31B-it + LoRA r32，Jeff 1.1 调度（1500 步，学习率 2e-5），只用交叉熵损失，第 800 步，`generic_decision_chat` 提示词。"
+              "以下为 8× H100 上的复测结果，使用检查点自身的概率，没有在任何基准上拟合参数：")
+    table(doc, [["基准", "指标", "本文", "参考"],
+                ["OpenDecisions（2,352 题）", "Capability（Intelligence / Calibration）",
+                 "**87.5**（82.4 / 92.5）；选择题温度在留出数据上重拟合后 88.5", "Jeff-1.1-Large 89.0；Jeff-1.0-Large 85.1；Jev 1.13 80.1"],
+                ["JevBench 公开集（231 题）", "Capability（Intelligence / Calibration）", "**83.7**（78.6 / 88.8）", ""],
+                ["DecisionPivot v1.1 核心赛道", "准确率 / 成对准确率 / auto_at_5", dp_core, "Perplexity Decider v1.1（27B）：83.4 / 70.1 / 72.3"],
+                ["DecisionPivot v1.1 参考赛道（35 个公开测试集）", "总分", dp_ref, "Perplexity Decider v1.1（27B）：57.1"]],
+          widths=[3.6, 3.8, 4.6, 4.4], size=9)
+    figure(doc, figs / "fig4_leaderboard.png", "图 4：OpenDecisions 排行榜（单次前向系统；本文为检查点自身概率）", width_cm=14)
+    bullet(doc, "**OpenDecisions 与 JevBench** 使用 OpenDecisions 官方 `score.py`（JevBench v1.6 的复现）。同一检查点 10 月在 8× H200 上的首次评测为 "
+                "OpenDecisions 87.7 / 88.9、JevBench 83.8，与复测的差别属于 GPU 之间的数值噪声。")
+    bullet(doc, "**DecisionPivot** 有 48 个任务、41,904 道题：13 个带对照组（同一案例只改一处关键事实、答案随之翻转）的生成任务构成核心赛道，"
+                "35 个公开测试集构成参考赛道。成对准确率要求一个对照组的每道题都答对；auto_at_5 是能以 ≤5% 错误率自动决策的题目比例。"
+                "它的题目只用于评测，从未进入训练数据。")
+    bullet(doc, "**温度校准的作用：**温度不改变最可能的答案，只改变概率。训练后的模型在难题上偏自信，用留出的困难数据重拟合选择题温度，"
+                "OpenDecisions 的 Calibration 从 92.5 提升到 94.5。")
+    bullet(doc, "**规模与噪声：**同一配方下 Qwen3.5-2B / 4B / 9B 在 OpenDecisions 上分别为 67.0 / 76.2 / 79.2（无温度）。"
+                "各项消融（RPS 项、读出头、字母偏置、随机种子）的差别都在 1–2 分以内，与不同种子之间的波动相当。")
 
-    # 9 ----------------------------------------------------------------------------------------------------------
-    heading(doc, "9. 生产使用建议", 1)
-    numbered(doc, n=1, text="提示词模板是模型的一部分：训练和推理必须使用同一个模板（本文为 generic_decision_chat）。")
-    numbered(doc, n=2, text="温度要在与线上难度接近的留出数据上重新拟合，并且永远不要在评测集上拟合。")
-    numbered(doc, n=3, text="单个模型最多 26 个选项；更多选项可以分组回答（每组最多 16 或 26 个，再在各组胜者中做一次决策）。")
-    numbered(doc, n=4, text="比较方案时至少跑多个随机种子：本文中仅随机种子就会让 OpenDecisions 波动约 1.5 分，超过多数架构改动的影响。")
-    numbered(doc, n=5, text="固定 GPU 驱动相关软件包的版本，避免实例自动升级后 GPU 不可用。")
+    # 7 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "7. 总结", 1)
+    para(doc, "本文展示了在亚马逊云科技上构建 Jev 式决策模型的完整路径：")
+    numbered(doc, "**训练：**用 SageMaker 训练作业以 LoRA 微调开源模型，竞速提交解决 GPU 容量问题，检查点自动同步到 S3，中断后自动续训；", 1)
+    numbered(doc, "**部署：**中小模型直接部署为 SageMaker 实时端点（2B 模型单题 95 ms）；31B 模型合并 LoRA 后部署在一颗 Trainium2 芯片上，"
+                  "512 token 单次决策约 260 ms，精度与 GPU 一致；", 2)
+    numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 87.5（重拟合温度后 88.5），JevBench 公开集 83.7，"
+                  "与当前最好的开源决策模型 Jeff-1.1-Large（89.0）接近。", 3)
+    para(doc, "代码、文档与全部实验结果见本文代码仓库。")
 
-    # 10 ---------------------------------------------------------------------------------------------------------
-    heading(doc, "10. 总结", 1)
-    para(doc, "本文展示了一个在单台 8 卡 H200 实例上约 5.5 小时即可完成的决策模型训练方案：以 Gemma-4-31B-it 为基座，使用 DecisionBank-260k、"
-              "SemIf 聊天提示词和字母读出头，用 soft 交叉熵 + RPS 做 LoRA 微调，并在难题数据上重拟合选择题温度，"
-              "最终在 OpenDecisions 上取得 88.7，在单次前向系统中排名第二。消融实验表明，真正起作用的是训练数据、提示词和"
-              "校准数据，而读出头结构、字母偏置、LoRA 汤和强化学习都不是关键。")
-    para(doc, "**➡️ 下一步行动：**")
-    para(doc, "**相关产品：**Amazon EC2 P5en 实例 — 面向大模型训练的 NVIDIA H200 GPU 实例；Amazon EFS — 多实例共享的弹性文件存储；"
-              "Amazon SageMaker HyperPod — 大规模分布式训练集群。")
-
-    heading(doc, "11. 参考资料", 1)
+    # 8 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "8. 参考资料", 1)
     for i, ref in enumerate(["Geuter, Cheng, Alvarez-Melis：Releasing the Inner Jev: A Simple Recipe for Open Decision Models（arXiv 2610.17205）",
                 "Hugging Face：jgeuter/OpenDecisions 数据集与 score.py",
-                "Hugging Face：jgeuter/Jeff-1.1-Large 模型卡（OpenDecisions 排行榜）",
-                "Hugging Face：DecisionBank 数据集",
-                "GitHub：modelscope/ms-swift",
-                "GitHub：Mapika/decider；strands-labs/strands-decider",
-                "Google：Gemma-4-31B-it 模型（ModelScope / Hugging Face）",
-                "Amazon EC2 P5en 实例；Amazon EFS 用户指南",
+                "Hugging Face：startlux-models/DecisionPivot 数据集",
+                "Hugging Face：DecisionBank 数据集；jgeuter/Jeff-1.1-Large 模型卡",
+                "GitHub：modelscope/ms-swift；Mapika/decider",
+                "Google：Gemma-4-31B-it 模型",
+                "Amazon SageMaker AI 开发者指南：训练作业与实时推理",
+                "AWS Neuron 文档：vLLM on Neuron；Amazon EC2 Trn2 实例",
                 "本文示例代码：【代码仓库链接待补充】"], 1):
         numbered(doc, ref, i)
 
     para(doc, "*前述特定亚马逊云科技生成式人工智能相关的服务目前在亚马逊云科技海外区域可用。亚马逊云科技中国区域相关云服务由西云数据和光环新网运营，"
-              "具体信息以中国区域官网为准。本文实验在亚马逊云科技海外区域的 Amazon EC2 P5en 实例上完成，中国区域可用的实例类型请以官网为准。",
+              "具体信息以中国区域官网为准。本文实验在亚马逊云科技海外区域（us-east-1、us-east-2）完成，中国区域可用的实例类型请以官网为准。",
          size=9, color="#5F6B7A")
 
     heading(doc, "本篇作者", 1)
