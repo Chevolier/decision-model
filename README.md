@@ -10,13 +10,14 @@ Gemma-4-31B-it + LoRA r32, Jeff 1.1 schedule, cross-entropy loss, step 800 (`jef
 
 | Benchmark | Metric | With temperature fitting | Without (T = 1) | For reference |
 |---|---|---:|---:|---|
-| [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) (2,352 items) | Capability (Intelligence / Calibration) | **88.5** (82.4 / 94.5) | 87.5 (82.4 / 92.5) | Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1 |
-| JevBench public (231 items) | Capability (Intelligence / Calibration) | **82.6** (78.6 / 86.6) | 83.7 (78.6 / 88.8) | |
-| [DecisionPivot](https://huggingface.co/datasets/startlux-models/DecisionPivot) v1.1 (41,904 items) | core accuracy / pair accuracy / auto_at_5; reference-track total | | _running_ | Perplexity Decider v1.1 (27B): 83.4 / 70.1 / 72.3; 57.1 |
+| [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) (2,352 items) | Capability (Intelligence / Calibration) | **88.9** (82.4 / 95.4) | 87.7 (82.4 / 93.0) | Jeff-1.1-Large 89.0, StartLux-Decision v1.1 27B 88.5, Jeff-1.0-Large 85.1, Jev 1.13 80.1 |
+| JevBench public (231 items) | Capability (Intelligence / Calibration) | **83.5** (79.7 / 87.3) | 83.8 (79.7 / 87.9) | |
+| [DecisionPivot](https://huggingface.co/datasets/startlux-models/DecisionPivot) v1.1, core track (13 families) | accuracy / pair accuracy / auto_at_5 | | **72.4** / 46.1 / 42.5 | Perplexity Decider v1.1 (27B) 83.4 / 70.1 / 72.3; StartLux-Decision v1.1 27B 71.7 / 46.3 / 41.8 |
+| DecisionPivot v1.1, reference track | total (mean of 7 layers) | | **56.8** (34 of 35 tasks) | StartLux-Decision v1.1 27B 57.5, Perplexity Decider v1.1 57.1, Jev 1.13 55.2 |
 
-Measured on 8× H100 on 10 December 2026; the first evaluation of the same checkpoint (8× H200) gave OpenDecisions 88.9 with temperature fitting and 87.7 without. Run-to-run noise is about 1–2 OpenDecisions points.
+OpenDecisions and JevBench: 8× H200, 1 November 2026 (a rerun on 8× H100 gave 88.5 / 87.5 and 82.6 / 83.7, numerical noise between GPUs). DecisionPivot: 8× H100, 10 December 2026, with the benchmark's own `score.py`; its reference total leaves out `browsesafe`, where 13 of 1,000 pages were too long to fit in 80 GB of GPU memory. Run-to-run noise is about 1–2 OpenDecisions points.
 
-**Temperature fitting.** A temperature T divides the letter logits of one question type before the softmax: it changes how confident the probabilities are, never the top answer. After training, one T per type is fitted on held-out data, never on a benchmark: yes/no (0.99) and score (1.00) on the 3,884 validation questions, and choice (1.28) by NLL on 3,300 choice questions from decider's held-out tasks ([docs/data.md](docs/data.md#calibration-set)). The trained model is overconfident on hard choice questions, which OpenDecisions' choice calibration scores, so the higher choice T raises OpenDecisions Calibration from 92.5 to 94.5; on JevBench public it lowers Calibration. DecisionPivot is scored without temperature fitting. The servers read the temperatures from the checkpoint's `scoring_head.json`; the best checkpoint (step 800) stores T = 1, so set `"temperatures": {"noul": 0.99, "choice": 1.28, "score": 1.0}` there before deploying it. All runs, ablations and temperature cases: [docs/evaluation.md](docs/evaluation.md).
+**Temperature fitting.** A temperature T divides the letter logits of one question type before the softmax: it changes how confident the probabilities are, never the top answer. After training, one T per type is fitted on held-out data, never on a benchmark: yes/no (0.99) and score (1.00) on the 3,884 validation questions, and choice (1.28) by NLL on 3,300 choice questions from decider's held-out tasks ([docs/data.md](docs/data.md#calibration-set)). The trained model is overconfident on hard choice questions, which OpenDecisions' choice calibration scores, so the higher choice T raises OpenDecisions Calibration from 93.0 to 95.4; on JevBench public it lowers Calibration slightly (87.9 to 87.3). DecisionPivot is scored without temperature fitting. The servers read the temperatures from the checkpoint's `scoring_head.json`; the best checkpoint (step 800) stores T = 1, so set `"temperatures": {"noul": 0.99, "choice": 1.28, "score": 1.0}` there before deploying it. All runs, ablations and temperature cases: [docs/evaluation.md](docs/evaluation.md).
 
 ## Training on SageMaker
 
@@ -74,7 +75,7 @@ POST /invocations
 
 - The endpoint runs the same code as the offline evaluation, so it returns the same probabilities.
 - Measured with the Qwen3.5-2B checkpoint on one `ml.g6e.xlarge` (L40S): 95 ms per single question, about 9 questions/s in batches of 16.
-- The server loads the model on one GPU. Gemma-4-31B-it (62 GB of bf16 weights) needs an 80 GB GPU or larger; it has not been deployed on SageMaker yet.
+- Gemma-4-31B-it (62 GB of bf16 weights) fits on one 80 GB GPU with `--max-batch-size 2`. With the server's engine on one H100: 165 ms per decision up to 512 prompt tokens, 536 ms at 2,048, and 6.5 OpenDecisions questions/s; a p5 instance with one replica per GPU answers 52 questions/s (measured on a GPU host; not yet deployed as an endpoint). Details: [docs/sagemaker.md](docs/sagemaker.md#speed-of-gemma-4-31b-it-on-h100).
 - Request format and server options: [docs/sagemaker.md](docs/sagemaker.md#inference).
 
 ## Inference on AWS Trainium2
@@ -90,7 +91,7 @@ $VENV/bin/python neuron/decision_client.py --model ~/models/gemma4-31b-decision 
     --head ~/models/gemma4-31b-decision/scoring_head.json --out outputs/neuron/od
 ```
 
-With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 against 72.7 on GPU. One decision takes 166 ms at 128 prompt tokens, 260 ms at 512 and 700 ms at 2,048; one instance answers about 3.6 OpenDecisions questions per second. The LoRA merge has been tested on synthetic weights only. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
+With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 against 72.7 on GPU. One decision takes 166 ms at 128 prompt tokens, 260 ms at 512 and 700 ms at 2,048; one instance answers about 3.6 OpenDecisions questions per second (one H100: 165 ms at 512 tokens and 6.5 questions per second). The LoRA merge has been tested on synthetic weights only. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
 
 ## Documentation
 

@@ -98,12 +98,43 @@ python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1
 ```
 
 - The server loads the base model and LoRA with ms-swift's `TransformersEngine`, reads the template from `args.json` and the head from `scoring_head.json`, and warms up before `/ping` turns healthy. It answers with the same code as the offline evaluation (`scripts/predict_decision_sets.py`).
-- One batch runs on the GPU at a time. `MAX_BATCH_SIZE` (default 16) sets the questions per forward pass, `MAX_INSTANCES` (default 256) the questions per request.
+- One batch runs on the GPU at a time. `MAX_BATCH_SIZE` (default 16; 2 for Gemma-4-31B-it on 80 GB, below) sets the questions per forward pass, `MAX_INSTANCES` (default 256) the questions per request.
 - **Measured** (Qwen3.5-2B, checkpoint-800, one ml.g6e.xlarge): single question 95 ms median; batches of 16 at 1.4 s median, about 9 questions/s; val accuracy on 512 questions 0.820, the same as offline.
+
+### Speed of Gemma-4-31B-it on H100
+
+Measured on the GPU host (p5, 8× H100 80 GB), not on an endpoint, with the server's engine and code path: `scripts/bench_decision_gpu.py` (ms-swift `TransformersEngine`, bf16, LoRA not merged, the trained head; every timing includes the prompt encoding), checkpoint `jeff_gemma4_31b_j11_ce/checkpoint-800`. The measurements are those of the Trainium2 benchmark ([trn2_deployment.md](trn2_deployment.md#performance)), with the batch size in place of the concurrency. Full numbers: [sagemaker/results/bench_h100_ce800.json](../sagemaker/results/bench_h100_ce800.json).
+
+```bash
+python -I scripts/bench_decision_gpu.py --model <gemma-4-31B-it> --adapters <checkpoint> --template generic_decision_chat \
+    --out outputs/bench/h100       # inside decision-model:latest, one GPU
+```
+
+**Latency of one decision against prompt length** (one question at a time, p50 of 5):
+
+| Prompt tokens | 128 | 256 | 512 | 1024 | 2048 | 4000 |
+|---|---:|---:|---:|---:|---:|---:|
+| One H100 | 165 ms | 165 ms | 167 ms | 262 ms | 536 ms | 1116 ms |
+| One Trainium2 chip (trn2.3xlarge, default buckets), for comparison | 166 ms | 194 ms | 260 ms | 393 ms | 699 ms | 1392 ms |
+
+**Throughput on OpenDecisions prompts** (200 questions per batch size, in arrival order; prompts average about 425 tokens):
+
+| Batch size | Questions/s | Prompt tokens/s | Latency p50 / p99 (a question waits for its batch) | Peak memory |
+|---:|---:|---:|---:|---:|
+| 1 | 5.48 | 2,357 | 168 / 315 ms | 63.8 GB |
+| 2 | **6.47** | 2,693 | 271 / 661 ms | 63.8 GB |
+| 4 | 5.85 | 2,467 | 743 / 1,132 ms | 64.8 GB |
+| 8 | 5.57 | 2,346 | 1,363 / 2,232 ms | 70.7 GB |
+| 16 | out of memory | | | |
+
+- **Up to about 500 tokens a decision costs a fixed ~165 ms**; beyond that the H100 prefills about 3,600–3,900 tokens/s.
+- **Batching barely helps**: a batch is padded to its longest prompt, and OpenDecisions prompts vary widely in length (up to 1,730 tokens). Batch 2 is best; batch 16 does not fit in 80 GB with these prompts, so serve the 31B model with `MAX_BATCH_SIZE` 2 (`deploy_endpoint.py --max-batch-size 2`; the default, 16, is meant for small models).
+- **A whole p5 instance** (8 replicas, one per GPU, measured at the same time): 43.3 questions/s at batch 1 and 52.4 at batch 2, about 189,000 OpenDecisions-sized questions per hour. Each GPU ran as fast as alone.
+- Against one Trainium2 chip (3.6 questions/s, about 13,000 per hour; zero-shot weights, which cost the same as merged LoRA weights), one H100 is 1.8× faster, and 1.0–1.6× faster per decision depending on the prompt length.
 
 ## Limits
 
-- **Large models.** Gemma-4-31B-it has 62 GB of bf16 weights and has not been deployed on SageMaker. On an instance with several GPUs, ms-swift splits the model over all of them (`device_map=auto`), and that path fails today in accelerate's device hooks on the scoring head's forward (a `RecursionError`, seen on a GPU host). Until that is fixed, a 31B endpoint needs the server to see a single GPU of 80 GB or more (untested), or the model can be served from Trainium2 ([trn2_deployment.md](trn2_deployment.md)).
+- **Large models.** Gemma-4-31B-it has 62 GB of bf16 weights and has not been deployed on SageMaker. On an instance with several GPUs, ms-swift splits the model over all of them (`device_map=auto`), and that path fails today in accelerate's device hooks on the scoring head's forward (a `RecursionError`, seen on a GPU host). Until that is fixed, a 31B endpoint needs the server to see a single GPU of 80 GB or more: the server's engine fits on one H100 at batch 2 (64 GB, [above](#speed-of-gemma-4-31b-it-on-h100)), but no endpoint has been created with it. The model can also be served from Trainium2 ([trn2_deployment.md](trn2_deployment.md)).
 - **26 options at most** (A–Z); requests with more are refused.
 - **Template and head are bound to the checkpoint.** A hand-assembled `adapter/` must contain `args.json` and `scoring_head.json`.
 - **Two copies of the training defaults.** `sagemaker/train_entry.sh` and `scripts/train_swift_decision.sh` each hold the `swift sft` arguments; change both together.

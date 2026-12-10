@@ -27,9 +27,9 @@ from docx.shared import Cm, Pt, RGBColor
 ZH_FONT_FILE = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
 NAVY, ORANGE, BLUE, TEAL, GREY, GREEN = "#232F3E", "#FF9900", "#007DBC", "#00A0C8", "#7F8C8D", "#1D8900"
 
-# DecisionPivot v1.1 for jeff_gemma4_31b_j11_ce/checkpoint-800: None while the run is pending, else
-# {"core_acc": ..., "pair_acc": ..., "auto_at_5": ..., "reference": ...} (percent).
-DECISIONPIVOT = None
+# DecisionPivot v1.1 for jeff_gemma4_31b_j11_ce/checkpoint-800 (scripts/decisionpivot.py headline), in percent; the
+# reference total is over 34 of 35 tasks (browsesafe did not fit in 80 GB).
+DECISIONPIVOT = {"core_acc": 72.4, "pair_acc": 46.1, "auto_at_5": 42.5, "reference": 56.8}   # 8x H100, 10 Dec 2026
 
 EXAMPLE_JSON = """{"id": "t1",
  "state": {"ticket": "My card was charged twice for order #4411."},
@@ -134,7 +134,7 @@ def fig_pipeline(path):
 
 
 def fig_leaderboard(path):
-    rows = [("Jeff-1.1-Large（31B）", 89.0), ("StartLux-Decision v1.1 27B", 88.5), ("本文：Gemma-4-31B-it + LoRA", 88.45),
+    rows = [("Jeff-1.1-Large（31B）", 89.0), ("本文：Gemma-4-31B-it + LoRA", 88.86), ("StartLux-Decision v1.1 27B", 88.5),
             ("Jeff-1.1-Qwen-27B", 86.8), ("Jeff-1.1-Medium（12B）", 85.0), ("vLLM-SR d3（27B）", 84.5),
             ("Amos-1-Large（27B）", 84.1), ("StartLux-Decision v1.1 4B", 82.2), ("pplx-decider v1.1 27B", 81.3),
             ("Jev 1.13.0（闭源 API）", 80.1), ("Jeff-1.1-Qwen-4B", 79.3), ("Wald-4B v2.0", 77.1)]
@@ -151,16 +151,16 @@ def fig_leaderboard(path):
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
 
-def fig_trn2_latency(path):
+def fig_latency(path):
+    """Latency of one decision against prompt length: Trainium2 (two bucket settings) and one H100."""
     tokens = [128, 256, 512, 1024, 2048, 4000]
-    series = [("预填充桶 128…2048（默认）", [166, 194, 260, 393, 699, 1392], ORANGE, "o"),
-              ("仅 512 一个桶", [263, 259, 258, 516, 1026, 2045], BLUE, "s")]
+    series = [("Trainium2，预填充桶 128…2048（默认）", [166, 194, 260, 393, 699, 1392], ORANGE, "o"),
+              ("Trainium2，仅 512 一个桶", [263, 259, 258, 516, 1026, 2045], BLUE, "s"),
+              ("H100 80 GB（SageMaker 服务端引擎）", [165, 165, 167, 262, 536, 1116], GREEN, "^")]
     fig, ax = plt.subplots(figsize=(8, 4.2), dpi=200)
     for name, ms, color, marker in series:
         ax.plot(tokens, ms, color=color, lw=2, marker=marker, ms=6, label=name)
         ax.text(tokens[-1] * 1.06, ms[-1], f"{ms[-1]} ms", va="center", fontsize=9, color="#333")
-    for t, v in zip(tokens[:3], series[0][1][:3]):
-        ax.text(t, v - 95, f"{v}", ha="center", fontsize=8.5, color="#333")
     ax.set_xscale("log", base=2); ax.set_xticks(tokens); ax.set_xticklabels([str(t) for t in tokens])
     ax.set_xlim(100, 6000); ax.set_ylim(0, 2300)
     ax.set_xlabel("提示词长度（token）"); ax.set_ylabel("单次决策延迟 p50（ms）")
@@ -288,7 +288,7 @@ def build(out: Path):
     _font()
     fig_readout(figs / "fig1_readout.png")
     fig_pipeline(figs / "fig2_pipeline.png")
-    fig_trn2_latency(figs / "fig3_trn2_latency.png")
+    fig_latency(figs / "fig3_latency.png")
     fig_leaderboard(figs / "fig4_leaderboard.png")
     dp_core, dp_ref = _dp_cells()
 
@@ -304,8 +304,8 @@ def build(out: Path):
               "给出每个选项的校准概率。本文介绍如何用 Amazon SageMaker AI 训练作业以 LoRA 微调开源大模型得到这样的模型，"
               "如何用 SageMaker 实时端点或 AWS Trainium2（Amazon EC2 trn2.3xlarge + vLLM Neuron）部署它，"
               "以及它在 OpenDecisions、JevBench 公开集和 DecisionPivot 三个基准上的表现。我们最好的模型基于 Gemma-4-31B-it，"
-              "在 OpenDecisions 上 Capability 为 88.5（训练后拟合温度；不拟合时为 87.5），与 Jeff-1.1-Large（89.0）接近；"
-              "在一块 Trainium2 芯片上，单次决策在 512 个 token 的提示下约 260 ms，每小时可处理约 1.3 万道 OpenDecisions 规模的题目。")
+              "在 OpenDecisions 上 Capability 为 88.9（训练后拟合温度；不拟合时为 87.7），与 Jeff-1.1-Large（89.0）接近，DecisionPivot 参考赛道 56.8；"
+              "在一块 Trainium2 芯片上，单次决策在 512 个 token 的提示下约 260 ms，每小时可处理约 1.3 万道 OpenDecisions 规模的题目；一块 H100 上分别为 167 ms 和约 2.3 万道。")
 
     para(doc, "**目录**", size=11)
     for i, s_ in enumerate(["Jev 式决策模型简介", "方案架构", "在 SageMaker 上训练", "部署到 SageMaker 实时端点",
@@ -373,7 +373,7 @@ def build(out: Path):
                 ["打分（score）", "3,884 道验证题（RPS）", "1.00"],
                 ["选择（choice）", "decider 1.10.0 留出任务中的 3,300 道选择题（NLL）", "1.28"]], widths=[3.5, 9.5, 3])
     para(doc, "选择题温度大于 1，说明训练后的模型在困难的选择题上偏自信。在 DecisionBank 验证题上拟合的选择题温度是 0.96，反而让模型更自信；"
-              "在 decider 留出任务上拟合的 1.28 让 OpenDecisions 的 Calibration 从 92.5 提升到 94.5，Capability 从 87.5 提升到 88.5。"
+              "在 decider 留出任务上拟合的 1.28 让 OpenDecisions 的 Calibration 从 93.0 提升到 95.4，Capability 从 87.7 提升到 88.9。"
               "SageMaker 端点和 Trainium2 客户端从检查点的 `scoring_head.json` 读取温度；本文最佳检查点（第 800 步）里存的是 T = 1，"
               "部署前需要把拟合的温度写进去。")
     heading(doc, "3.4 实测与经验", 2)
@@ -399,7 +399,8 @@ def build(out: Path):
                 ["验证集 512 道题准确率", "0.820，与离线评测一致"]], widths=[10, 6])
     para(doc, "服务把模型加载在一块 GPU 上。Gemma-4-31B-it 的 bf16 权重有 62 GB，需要 80 GB 及以上显存的单卡，目前尚未在 SageMaker 端点上部署；"
               "在多卡实例上，ms-swift 会把模型自动切分到多块 GPU（`device_map=auto`），这条路径目前会在读出头的前向中触发 accelerate 的递归错误。"
-              "对 31B 模型，我们推荐下一节的 Trainium2 方案。")
+              "因此 31B 模型需要服务端只看到一块 80 GB 及以上的 GPU：服务端的推理引擎在一块 H100 上以批大小 2 运行时占用约 64 GB 显存"
+              "（速度见 5.4 节），但尚未以这种方式创建过端点。另一种选择是下一节的 Trainium2 方案。")
 
     # 5 ------------------------------------------------------------------------------------------------------------
     heading(doc, "5. 部署到 AWS Trainium2 与推理速度", 1)
@@ -419,7 +420,7 @@ def build(out: Path):
     para(doc, "与 CPU 上的 Hugging Face 前向逐题对比 60 道题：56 道的选项概率总变差距离（TVD）小于 1e-3，最大字母对数概率差的中位数为 1.2e-7；"
               "只有 1 道处于 bf16 精度边界的打分题答案不同。")
     heading(doc, "5.3 推理速度", 2)
-    figure(doc, figs / "fig3_trn2_latency.png", "图 3：Trainium2 上单次决策延迟随提示词长度的变化（一次一个请求，p50）", width_cm=14)
+    figure(doc, figs / "fig3_latency.png", "图 3：单次决策延迟随提示词长度的变化（一次一个请求，p50；H100 的数据见 5.4 节）", width_cm=14)
     table(doc, [["并发数", "题/秒", "token/秒", "延迟 p50 / p99"],
                 ["1", "3.48", "1,496", "259 / 700 ms"],
                 ["2", "3.60", "1,497", "514 / 1,088 ms"],
@@ -436,25 +437,51 @@ def build(out: Path):
                 "注意力走的是 PyTorch 实现；FP8 权重、把多个短决策打包进一个预填充段，都是后续可以提速的方向。")
     para(doc, "说明：以上精度和速度都是用基座模型（零样本读出头）测得的。速度与是否微调无关；LoRA 合并脚本目前只在合成权重上做过单元测试，"
               "部署训练好的检查点前，建议先在 GPU 上对比几道题的预测。")
+    heading(doc, "5.4 对比：H100 GPU 上的推理速度", 2)
+    para(doc, "作为对比，我们在一台 p5 实例（8× H100 80 GB）上，用 SageMaker 端点同样的推理引擎和代码（ms-swift TransformersEngine，bf16，"
+              "LoRA 不合并，训练好的读出头）测了同样两项（`scripts/bench_decision_gpu.py`，第 800 步检查点）。GPU 服务端一次执行一个批次，"
+              "所以用批大小代替并发数。计时包含提示词编码和主机上的读出头，与一次真实请求一致。")
+    table(doc, [["提示词 token", "128", "256", "512", "1,024", "2,048", "4,000"],
+                ["一块 H100", "165 ms", "165 ms", "167 ms", "262 ms", "536 ms", "1,116 ms"],
+                ["一颗 Trainium2（默认桶）", "166 ms", "194 ms", "260 ms", "393 ms", "699 ms", "1,392 ms"]],
+          widths=[4, 2, 2, 2, 2, 2, 2.2])
+    table(doc, [["批大小（H100）", "题/秒", "token/秒", "延迟 p50 / p99", "显存峰值"],
+                ["1", "5.48", "2,357", "168 / 315 ms", "63.8 GB"],
+                ["2", "**6.47**", "2,693", "271 / 661 ms", "63.8 GB"],
+                ["4", "5.85", "2,467", "743 / 1,132 ms", "64.8 GB"],
+                ["8", "5.57", "2,346", "1,363 / 2,232 ms", "70.7 GB"],
+                ["16", "显存不足", "", "", ""]], widths=[3, 2.5, 2.5, 4, 3])
+    para(doc, "[表：H100 上 OpenDecisions 提示词的吞吐（每个批大小 200 题，按到达顺序，不按长度分组）]", size=9.5, color="#5F6B7A",
+         align=WD_ALIGN_PARAGRAPH.CENTER)
+    bullet(doc, "**512 token 以内每次决策约 165 ms 的固定开销**，更长的提示词以每秒约 3,600–3,900 token 预填充。")
+    bullet(doc, "**批处理几乎不提升吞吐：**一个批次要补齐到其中最长的提示词，而 OpenDecisions 的提示词长短差别很大。批大小 2 最好；"
+                "批大小 16 在 80 GB 显存里放不下，所以 31B 模型的端点应设置 `MAX_BATCH_SIZE=2`。")
+    bullet(doc, "**整台实例：**8 块 GPU 各跑一个副本、同时测量，批大小 1 时共 43.3 题/秒，批大小 2 时共 52.4 题/秒，"
+                "约每小时 19 万道 OpenDecisions 规模的题目；每块 GPU 的速度与单独运行时相同。")
+    bullet(doc, "**与 Trainium2 相比：**一块 H100 的单次决策延迟是一颗 Trainium2 芯片的 1.0–1.6 倍快，吞吐（6.5 对 3.6 题/秒）约 1.8 倍。"
+                "选择时还应结合两种实例的价格与可用容量，按每道题的成本比较。")
 
     # 6 ------------------------------------------------------------------------------------------------------------
     heading(doc, "6. 基准测试结果", 1)
     para(doc, "最佳检查点：Gemma-4-31B-it + LoRA r32，Jeff 1.1 调度（1500 步，学习率 2e-5），只用交叉熵损失，第 800 步，`generic_decision_chat` 提示词。"
-              "以下为 8× H100 上的复测结果；“拟合温度”使用 3.3 节的温度，“不拟合”即 T = 1：")
+              "OpenDecisions 与 JevBench 为 8× H200 上的评测（11 月 1 日），DecisionPivot 为 8× H100 上的评测（12 月 10 日）；"
+              "“拟合温度”使用 3.3 节的温度，“不拟合”即 T = 1：")
     table(doc, [["基准", "指标", "拟合温度", "不拟合（T = 1）", "参考"],
                 ["OpenDecisions（2,352 题）", "Capability（Intelligence / Calibration）",
-                 "**88.5**（82.4 / 94.5）", "87.5（82.4 / 92.5）", "Jeff-1.1-Large 89.0；Jeff-1.0-Large 85.1；Jev 1.13 80.1"],
-                ["JevBench 公开集（231 题）", "Capability（Intelligence / Calibration）", "**82.6**（78.6 / 86.6）", "83.7（78.6 / 88.8）", ""],
-                ["DecisionPivot v1.1 核心赛道", "准确率 / 成对准确率 / auto_at_5", "", dp_core, "Perplexity Decider v1.1（27B）：83.4 / 70.1 / 72.3"],
-                ["DecisionPivot v1.1 参考赛道（35 个公开测试集）", "总分", "", dp_ref, "Perplexity Decider v1.1（27B）：57.1"]],
+                 "**88.9**（82.4 / 95.4）", "87.7（82.4 / 93.0）", "Jeff-1.1-Large 89.0；StartLux-Decision v1.1 27B 88.5；Jev 1.13 80.1"],
+                ["JevBench 公开集（231 题）", "Capability（Intelligence / Calibration）", "**83.5**（79.7 / 87.3）", "83.8（79.7 / 87.9）", ""],
+                ["DecisionPivot v1.1 核心赛道", "准确率 / 成对准确率 / auto_at_5", "", dp_core, "Perplexity Decider v1.1（27B）：83.4 / 70.1 / 72.3；StartLux-Decision v1.1 27B：71.7 / 46.3 / 41.8"],
+                ["DecisionPivot v1.1 参考赛道（35 个公开测试集）", "总分（7 层平均）", "", dp_ref + "（34/35 个任务）", "StartLux-Decision v1.1 27B 57.5；Perplexity Decider v1.1 57.1；Jev 1.13 55.2"]],
           widths=[3.2, 3.2, 3.0, 3.0, 4.0], size=9)
-    figure(doc, figs / "fig4_leaderboard.png", "图 4：OpenDecisions 排行榜（单次前向系统；本文为拟合温度后的 88.45）", width_cm=14)
-    bullet(doc, "**OpenDecisions 与 JevBench** 使用 OpenDecisions 官方 `score.py`（JevBench v1.6 的复现）。同一检查点 10 月在 8× H200 上的首次评测为 "
-                "OpenDecisions 88.9（拟合温度）/ 87.7（不拟合）、JevBench 83.8（不拟合），与复测的差别属于 GPU 之间的数值噪声。")
+    figure(doc, figs / "fig4_leaderboard.png", "图 4：OpenDecisions 排行榜（单次前向系统；本文为拟合温度后的 88.86）", width_cm=14)
+    bullet(doc, "**OpenDecisions 与 JevBench** 使用 OpenDecisions 官方 `score.py`（JevBench v1.6 的复现）。同一检查点 12 月在 8× H100 上复测为 "
+                "OpenDecisions 88.5（拟合温度）/ 87.5（不拟合）、JevBench 82.6 / 83.7，与首次评测的差别属于 GPU 之间的数值噪声。")
     bullet(doc, "**DecisionPivot** 有 48 个任务、41,904 道题：13 个带对照组（同一案例只改一处关键事实、答案随之翻转）的生成任务构成核心赛道，"
                 "35 个公开测试集构成参考赛道。成对准确率要求一个对照组的每道题都答对；auto_at_5 是能以 ≤5% 错误率自动决策的题目比例。"
-                "它的题目只用于评测，从未进入训练数据。")
-    bullet(doc, "**温度的作用：**同一组温度让 OpenDecisions 的 Calibration 从 92.5 提升到 94.5，但让 JevBench 公开集从 88.8 降到 86.6，"
+                "它的题目只用于评测，从未进入训练数据。"
+                "参考赛道的 browsesafe 有 13 个网页太长、在 80 GB 显存中放不下，不足 99% 的题有答案，按基准的规则不计分，所以总分基于其余 34 个任务。"
+                "在核心赛道上，我们与 StartLux-Decision v1.1 27B 持平，但比 Perplexity Decider v1.1 低约 11 分（准确率）和 24 分（成对准确率）。")
+    bullet(doc, "**温度的作用：**同一组温度让 OpenDecisions 的 Calibration 从 93.0 提升到 95.4，但让 JevBench 公开集从 87.9 略降到 87.3，"
                 "所以表中两种结果都列出。DecisionPivot 只用检查点自身的概率（T = 1）评测。")
     bullet(doc, "**规模与噪声：**同一配方下 Qwen3.5-2B / 4B / 9B 在 OpenDecisions 上分别为 67.0 / 76.2 / 79.2（无温度）。"
                 "各项消融（RPS 项、读出头、字母偏置、随机种子）的差别都在 1–2 分以内，与不同种子之间的波动相当。")
@@ -464,8 +491,8 @@ def build(out: Path):
     para(doc, "本文展示了在亚马逊云科技上构建 Jev 式决策模型的完整路径：")
     numbered(doc, "**训练：**用 SageMaker 训练作业以 LoRA 微调开源模型，竞速提交解决 GPU 容量问题，检查点自动同步到 S3，中断后自动续训；", 1)
     numbered(doc, "**部署：**中小模型直接部署为 SageMaker 实时端点（2B 模型单题 95 ms）；31B 模型合并 LoRA 后部署在一颗 Trainium2 芯片上，"
-                  "512 token 单次决策约 260 ms，精度与 GPU 一致；", 2)
-    numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 88.5（拟合温度后），"
+                  "512 token 单次决策约 260 ms，精度与 GPU 一致；同一模型在一块 H100 上为 167 ms、6.5 题/秒；", 2)
+    numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 88.9（拟合温度后），"
                   "与当前最好的开源决策模型 Jeff-1.1-Large（89.0）接近。", 3)
     para(doc, "代码、文档与全部实验结果见本文代码仓库。")
 

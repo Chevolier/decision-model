@@ -78,18 +78,30 @@ The probabilities are the checkpoint's own (trained bias and stored temperatures
 
 ### Best checkpoint: Gemma-4-31B-it, Jeff 1.1 schedule, cross-entropy only, step 800
 
-Measured on 8× H100, 10 December 2026. This checkpoint stores T = 1, so its own probabilities are the `no_temperature` case. `decider_temperature` keeps yes/no and score at their val fits (0.99, 1.00) and sets the choice temperature to 1.28; a temperature never changes the top answer, so Intelligence barely moves. DecisionPivot is scored with the checkpoint's own probabilities only.
+This checkpoint stores T = 1, so its own probabilities are the `no_temperature` case. `decider_temperature` keeps yes/no and score at their val fits (0.99, 1.00) and sets the choice temperature to 1.28 (fitted on 3,300 choice questions of `extra/decider_heldout_rest`); a temperature never changes the top answer, so Intelligence barely moves.
 
 | Benchmark | Metric | Own probabilities (T = 1) | `decider_temperature` | `hard_temperature` |
 |---|---|---:|---:|---:|
-| OpenDecisions | Capability (Intelligence / Calibration) | 87.49 (82.44 / 92.54) | **88.45** (82.43 / 94.46) | 87.90 (82.43 / 93.37) |
-| JevBench public | Capability (Intelligence / Calibration) | 83.69 (78.56 / 88.83) | **82.61** (78.56 / 86.65) | 84.08 (78.56 / 89.59) |
-| DecisionPivot core track | accuracy / pair accuracy / auto_at_5 | _running_ | | |
-| DecisionPivot reference track | total | _running_ | | |
+| OpenDecisions, 8× H200 (1 November 2026) | Capability (Intelligence / Calibration) | 87.68 (82.35 / 93.01) | **88.86** (82.35 / 95.37) | 88.18 (82.35 / 94.01) |
+| JevBench public, 8× H200 | Capability (Intelligence / Calibration) | 83.78 (79.71 / 87.86) | **83.52** (79.71 / 87.34) | 85.31 (79.71 / 90.91) |
+| OpenDecisions, 8× H100 rerun (10 December 2026) | Capability (Intelligence / Calibration) | 87.49 (82.44 / 92.54) | 88.45 (82.43 / 94.46) | 87.90 (82.43 / 93.37) |
+| JevBench public, 8× H100 rerun | Capability (Intelligence / Calibration) | 83.69 (78.56 / 88.83) | 82.61 (78.56 / 86.65) | 84.08 (78.56 / 89.59) |
 
-The first evaluation of the same checkpoint (8× H200, October 2026) gave OpenDecisions 87.68 / 88.86 (own / `decider_temperature`) and JevBench 83.78 / 83.52; the difference is numerical noise between GPUs.
+The two evaluations differ by numerical noise between GPUs (the predictions are recomputed; on JevBench's 231 items a few borderline answers flip). The README reports the H200 evaluation.
 
-For reference on OpenDecisions: Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1. On DecisionPivot (one-pass systems in its report): Perplexity Decider v1.1 (27B) core 83.4 / 70.1 / 72.3, reference 57.1.
+For reference on OpenDecisions: Jeff-1.1-Large 89.0, StartLux-Decision v1.1 27B 88.5, Jeff-1.0-Large 85.1, Jev 1.13 80.1.
+
+**DecisionPivot v1.1** (8× H100, 10 December 2026; the checkpoint's own probabilities, nothing fitted; `scripts/decisionpivot.py headline`):
+
+| Track | Ours | Perplexity Decider v1.1 (27B) | StartLux-Decision v1.1 27B (released) | JEV-27B |
+|---|---:|---:|---:|---:|
+| Core (13 families): accuracy / pair accuracy / level-3 pair accuracy / auto_at_5 | **72.4** / 46.1 / 24.7 / 42.5 | 83.4 / 70.1 / 57.4 / 72.3 | 71.7 / 46.3 / 27.0 / 41.8 | 70.3 / 44.2 / 27.0 / 34.8 |
+| Core: acc_at_090 (share) / calibration error | 92.3 (43.5) / 10.2 | 92.9 (77.1) / 9.3 | 90.1 (48.6) / 11.6 | 88.9 (47.4) / 13.0 |
+| Reference (mean of 7 layers) | **56.8** (34 of 35 tasks) | 57.1 | 57.5 | 54.4 |
+
+- Reference layers: A 37.3, B 83.8, C 62.1, D 73.0, E 46.9, F 22.5, G 72.0 (95% interval of the total 55.6–58.1). The hosted Jev 1.13 scores 55.2.
+- `browsesafe` (reference, layer B) is not scored: 13 of its 1,000 pages did not fit in 80 GB of GPU memory even alone, and the benchmark counts a task only when 99% of its items have an answer. Every other task is complete.
+- On the reference track the one-pass 27B–31B systems are within 3 points of each other; on the core track Perplexity Decider v1.1 is 11 points ahead in accuracy and 24 in pair accuracy.
 
 ### All runs (OpenDecisions Capability: no T / val T / hard T; JevBench public: no T / val T)
 

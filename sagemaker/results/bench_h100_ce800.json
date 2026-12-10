@@ -1,0 +1,311 @@
+{
+ "gpu": "NVIDIA H100 80GB HBM3",
+ "engine": "ms-swift TransformersEngine, bf16, LoRA not merged (sagemaker/serve.py)",
+ "checkpoint": "jeff_gemma4_31b_j11_ce/checkpoint-800 on gemma-4-31B-it",
+ "template": "generic_decision_chat",
+ "single_gpu": {
+  "latency": [
+   {
+    "target_tokens": 128,
+    "prompt_tokens": 128,
+    "reps": 5,
+    "latency_p50_s": 0.16492584200022975,
+    "latency_min_s": 0.1640356879997853,
+    "latency_max_s": 0.17434910199881415,
+    "prefill_tokens_per_s": 774.8937246585164
+   },
+   {
+    "target_tokens": 256,
+    "prompt_tokens": 255,
+    "reps": 5,
+    "latency_p50_s": 0.16533084900038375,
+    "latency_min_s": 0.165227337000033,
+    "latency_max_s": 0.1718249219993595,
+    "prefill_tokens_per_s": 1541.1521899304382
+   },
+   {
+    "target_tokens": 512,
+    "prompt_tokens": 511,
+    "reps": 5,
+    "latency_p50_s": 0.16737677099990833,
+    "latency_min_s": 0.16666341000018292,
+    "latency_max_s": 0.1724133610005083,
+    "prefill_tokens_per_s": 3055.382159333687
+   },
+   {
+    "target_tokens": 1024,
+    "prompt_tokens": 1023,
+    "reps": 5,
+    "latency_p50_s": 0.26174550099858607,
+    "latency_min_s": 0.2605573019991425,
+    "latency_max_s": 0.27394938400175306,
+    "prefill_tokens_per_s": 3909.140734401877
+   },
+   {
+    "target_tokens": 2048,
+    "prompt_tokens": 2048,
+    "reps": 5,
+    "latency_p50_s": 0.5358906090004893,
+    "latency_min_s": 0.5350579170008132,
+    "latency_max_s": 0.5416074810000282,
+    "prefill_tokens_per_s": 3821.302268795925
+   },
+   {
+    "target_tokens": 4000,
+    "prompt_tokens": 4000,
+    "reps": 5,
+    "latency_p50_s": 1.1161490439990303,
+    "latency_min_s": 1.1141624039992166,
+    "latency_max_s": 1.1187062940007308,
+    "prefill_tokens_per_s": 3583.5715861648628
+   }
+  ],
+  "throughput": [
+   {
+    "batch_size": 1,
+    "questions": 200,
+    "seconds": 36.46790841799884,
+    "questions_per_s": 5.484273945946662,
+    "prompt_tokens_per_s": 2357.497419774362,
+    "mean_prompt_tokens": 429.865,
+    "latency_p50_s": 0.16769786600070802,
+    "latency_p99_s": 0.315137658590047,
+    "peak_memory_gb": 63.779236793518066
+   },
+   {
+    "batch_size": 2,
+    "questions": 200,
+    "seconds": 30.908119952999186,
+    "questions_per_s": 6.470791504113885,
+    "prompt_tokens_per_s": 2692.9816542245962,
+    "mean_prompt_tokens": 416.175,
+    "latency_p50_s": 0.2710320390006018,
+    "latency_p99_s": 0.6608386513098589,
+    "peak_memory_gb": 63.779236793518066
+   },
+   {
+    "batch_size": 4,
+    "questions": 200,
+    "seconds": 34.16618856900095,
+    "questions_per_s": 5.853740448574952,
+    "prompt_tokens_per_s": 2466.7369563272414,
+    "mean_prompt_tokens": 421.395,
+    "latency_p50_s": 0.7431094739995387,
+    "latency_p99_s": 1.1317219190004835,
+    "peak_memory_gb": 64.82989692687988
+   },
+   {
+    "batch_size": 8,
+    "questions": 200,
+    "seconds": 35.884759913999005,
+    "questions_per_s": 5.573396630751262,
+    "prompt_tokens_per_s": 2346.0377107652826,
+    "mean_prompt_tokens": 420.935,
+    "latency_p50_s": 1.3628804500003753,
+    "latency_p99_s": 2.232402337000167,
+    "peak_memory_gb": 70.6635193824768
+   }
+  ],
+  "batch_16": "out of memory on 80 GB (a batch is padded to its longest prompt)"
+ },
+ "eight_gpus_at_once": {
+  "per_gpu": {
+   "0": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 54.629526179000095,
+     "questions_per_s": 5.30848462880276,
+     "prompt_tokens_per_s": 2253.54325052382,
+     "mean_prompt_tokens": 424.51724137931035,
+     "latency_p50_s": 0.17073530749985366,
+     "latency_p99_s": 0.3124774296791293,
+     "peak_memory_gb": 60.67877531051636
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 44.27499964100025,
+     "questions_per_s": 6.549971820472914,
+     "prompt_tokens_per_s": 2730.660665845432,
+     "mean_prompt_tokens": 416.8965517241379,
+     "latency_p50_s": 0.26384700599919597,
+     "latency_p99_s": 0.6593680109999696,
+     "peak_memory_gb": 62.54102945327759
+    }
+   ],
+   "1": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 54.088730665000185,
+     "questions_per_s": 5.361560466192519,
+     "prompt_tokens_per_s": 2315.8798230230122,
+     "mean_prompt_tokens": 431.9413793103448,
+     "latency_p50_s": 0.16909753050003928,
+     "latency_p99_s": 0.30588803215019655,
+     "peak_memory_gb": 60.62954378128052
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 42.62041801400119,
+     "questions_per_s": 6.804250486345122,
+     "prompt_tokens_per_s": 2863.1112899904697,
+     "mean_prompt_tokens": 420.78275862068966,
+     "latency_p50_s": 0.24132671500046854,
+     "latency_p99_s": 0.6572265079994395,
+     "peak_memory_gb": 62.30717325210571
+    }
+   ],
+   "2": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 53.040490057999705,
+     "questions_per_s": 5.467521127404468,
+     "prompt_tokens_per_s": 2344.7558622479705,
+     "mean_prompt_tokens": 428.85172413793106,
+     "latency_p50_s": 0.17000541500055988,
+     "latency_p99_s": 0.3120303120295648,
+     "peak_memory_gb": 60.56199932098389
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 44.64090644600037,
+     "questions_per_s": 6.496283859083303,
+     "prompt_tokens_per_s": 2803.3704949826897,
+     "mean_prompt_tokens": 431.5344827586207,
+     "latency_p50_s": 0.26064054099879286,
+     "latency_p99_s": 0.6467335609995644,
+     "peak_memory_gb": 62.187981605529785
+    }
+   ],
+   "3": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 54.249458870001035,
+     "questions_per_s": 5.345675441573201,
+     "prompt_tokens_per_s": 2264.6493174135076,
+     "mean_prompt_tokens": 423.6413793103448,
+     "latency_p50_s": 0.17120421050003642,
+     "latency_p99_s": 0.331412985690695,
+     "peak_memory_gb": 61.173569679260254
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 44.57370057099979,
+     "questions_per_s": 6.506078613286096,
+     "prompt_tokens_per_s": 2796.0882404519753,
+     "mean_prompt_tokens": 429.7655172413793,
+     "latency_p50_s": 0.28140525899834756,
+     "latency_p99_s": 0.6229606310007512,
+     "peak_memory_gb": 62.19715070724487
+    }
+   ],
+   "4": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 52.1454020809997,
+     "questions_per_s": 5.561372401530829,
+     "prompt_tokens_per_s": 2344.0034043679716,
+     "mean_prompt_tokens": 421.4793103448276,
+     "latency_p50_s": 0.16570779450103146,
+     "latency_p99_s": 0.3139589538509609,
+     "peak_memory_gb": 60.79671382904053
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 45.30229526699986,
+     "questions_per_s": 6.4014416552365825,
+     "prompt_tokens_per_s": 2703.704067931026,
+     "mean_prompt_tokens": 422.3586206896552,
+     "latency_p50_s": 0.2959418509999523,
+     "latency_p99_s": 0.6610200300001452,
+     "peak_memory_gb": 62.54102945327759
+    }
+   ],
+   "5": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 54.78223516199978,
+     "questions_per_s": 5.293686888503616,
+     "prompt_tokens_per_s": 2255.0193440389457,
+     "mean_prompt_tokens": 425.98275862068965,
+     "latency_p50_s": 0.1735455190000721,
+     "latency_p99_s": 0.31367868405011906,
+     "peak_memory_gb": 60.62954378128052
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 43.32387428000038,
+     "questions_per_s": 6.693768847304425,
+     "prompt_tokens_per_s": 2856.3465769525105,
+     "mean_prompt_tokens": 426.71724137931034,
+     "latency_p50_s": 0.24851989899980254,
+     "latency_p99_s": 0.6624073610000778,
+     "peak_memory_gb": 62.30717325210571
+    }
+   ],
+   "6": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 52.69010698099919,
+     "questions_per_s": 5.503879506347903,
+     "prompt_tokens_per_s": 2342.280307848022,
+     "mean_prompt_tokens": 425.5689655172414,
+     "latency_p50_s": 0.16786901650084474,
+     "latency_p99_s": 0.3119705465600237,
+     "peak_memory_gb": 60.72228384017944
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 45.1929670260015,
+     "questions_per_s": 6.416927656755758,
+     "prompt_tokens_per_s": 2821.279689971285,
+     "mean_prompt_tokens": 439.6620689655172,
+     "latency_p50_s": 0.2730272459994012,
+     "latency_p99_s": 0.6411923649993696,
+     "peak_memory_gb": 62.187981605529785
+    }
+   ],
+   "7": [
+    {
+     "batch_size": 1,
+     "questions": 290,
+     "seconds": 52.93524226000045,
+     "questions_per_s": 5.478391854251194,
+     "prompt_tokens_per_s": 2291.176819486213,
+     "mean_prompt_tokens": 418.2206896551724,
+     "latency_p50_s": 0.16526688449903304,
+     "latency_p99_s": 0.3301258605195837,
+     "peak_memory_gb": 61.173569679260254
+    },
+    {
+     "batch_size": 2,
+     "questions": 290,
+     "seconds": 44.53390432000015,
+     "questions_per_s": 6.511892555303335,
+     "prompt_tokens_per_s": 2799.5524287325634,
+     "mean_prompt_tokens": 429.91379310344826,
+     "latency_p50_s": 0.28166892300032487,
+     "latency_p99_s": 0.6226925570008461,
+     "peak_memory_gb": 62.19715070724487
+    }
+   ]
+  },
+  "total_questions_per_s": {
+   "1": 43.32057231460649,
+   "2": 52.38061549378754
+  }
+ }
+}

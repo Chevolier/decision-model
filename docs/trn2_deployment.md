@@ -133,6 +133,7 @@ What sets these numbers:
   - Larger buckets process long prompts at up to ~2.9k tokens/s, against 2.0k with 512-token segments.
 - **Concurrency does not add throughput.** vLLM Neuron prefills one sequence at a time ("Neuron only supports chunking prefills with batch size 1"). A decision is only a prefill, so requests queue: latency grows linearly with concurrency and throughput stays at ~3.6 questions/s. Run at concurrency 1–2 for latency, or keep a short queue for throughput.
 - **Capacity.** One `trn2.3xlarge` decides about 13k OpenDecisions-sized questions per hour with the default buckets. Throughput scales with the number of instances.
+- **Against an H100.** The same measurements on one H100 80 GB with the SageMaker server's engine (trained LoRA not merged) give 165 ms up to 512 tokens, 262 ms at 1024, 536 ms at 2048 and 1116 ms at 4000, and 6.5 OpenDecisions questions/s at batch 2: 1.0–1.6× the Trainium2 chip per decision and 1.8× its throughput ([sagemaker.md](sagemaker.md#speed-of-gemma-4-31b-it-on-h100)).
 - **Why it isn't faster.** 260 ms for 512 tokens is about 20% of the chip's BF16 peak for a 31B model. Gemma 4's head dims (256 and 512) are above the 128 that the plugin's NKI attention kernels accept, so attention runs in PyTorch.
 
 ## Serving a trained checkpoint
