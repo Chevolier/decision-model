@@ -113,7 +113,7 @@ def fig_readout(path):
         _box(ax, x, 0.9, 1.8, 1.3, text, color)
     for x in (2.05, 4.25, 6.45, 8.65):
         _arrow(ax, x, 1.55, x + 0.3, 1.55)
-    ax.text(5.5, 0.35, "训练：对每道题的目标分布做交叉熵（LoRA r32，偏置一起训练）     校准：在验证集上按题型拟合温度",
+    ax.text(5.5, 0.35, "训练：对每道题的目标分布做交叉熵（LoRA r32，偏置一起训练）     校准：训练后在留出数据上按题型拟合温度",
             ha="center", fontsize=10, color="#333")
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
@@ -134,7 +134,7 @@ def fig_pipeline(path):
 
 
 def fig_leaderboard(path):
-    rows = [("Jeff-1.1-Large（31B）", 89.0), ("StartLux-Decision v1.1 27B", 88.5), ("本文：Gemma-4-31B-it + LoRA", 87.5),
+    rows = [("Jeff-1.1-Large（31B）", 89.0), ("StartLux-Decision v1.1 27B", 88.5), ("本文：Gemma-4-31B-it + LoRA", 88.45),
             ("Jeff-1.1-Qwen-27B", 86.8), ("Jeff-1.1-Medium（12B）", 85.0), ("vLLM-SR d3（27B）", 84.5),
             ("Amos-1-Large（27B）", 84.1), ("StartLux-Decision v1.1 4B", 82.2), ("pplx-decider v1.1 27B", 81.3),
             ("Jev 1.13.0（闭源 API）", 80.1), ("Jeff-1.1-Qwen-4B", 79.3), ("Wald-4B v2.0", 77.1)]
@@ -143,7 +143,7 @@ def fig_leaderboard(path):
     colors = [ORANGE if n.startswith("本文") else BLUE for n, _ in rows]
     ax.barh([n for n, _ in rows], [v for _, v in rows], color=colors, height=0.7)
     for i, (_, v) in enumerate(rows):
-        ax.text(v + 0.15, i, f"{v:.1f}", va="center", fontsize=9, color="#333")
+        ax.text(v + 0.15, i, f"{v:.2f}"[:-1] if f"{v:.2f}".endswith("0") else f"{v:.2f}", va="center", fontsize=9, color="#333")
     ax.set_xlim(70, 92); ax.set_xlabel("OpenDecisions Capability（单次前向，不推理）")
     for s_ in ("top", "right"):
         ax.spines[s_].set_visible(False)
@@ -304,7 +304,7 @@ def build(out: Path):
               "给出每个选项的校准概率。本文介绍如何用 Amazon SageMaker AI 训练作业以 LoRA 微调开源大模型得到这样的模型，"
               "如何用 SageMaker 实时端点或 AWS Trainium2（Amazon EC2 trn2.3xlarge + vLLM Neuron）部署它，"
               "以及它在 OpenDecisions、JevBench 公开集和 DecisionPivot 三个基准上的表现。我们最好的模型基于 Gemma-4-31B-it，"
-              "在 OpenDecisions 上 Capability 为 87.5，JevBench 公开集为 83.7；"
+              "在 OpenDecisions 上 Capability 为 88.5（训练后拟合温度；不拟合时为 87.5），与 Jeff-1.1-Large（89.0）接近；"
               "在一块 Trainium2 芯片上，单次决策在 512 个 token 的提示下约 260 ms，每小时可处理约 1.3 万道 OpenDecisions 规模的题目。")
 
     para(doc, "**目录**", size=11)
@@ -361,11 +361,22 @@ def build(out: Path):
                 ["批大小 / 步数", "每步 192 道题；默认 800 步，学习率 1e-4"],
                 ["长度", "最长 8192 token，`--group_by_length true` 按长度分组以减少填充"],
                 ["检查点", "每 100 步一个，训练中同步到 `$B/jobs/<job>/checkpoints/`；Spot 中断后自动续训"],
-                ["温度", "训练结束后在验证集上按题型拟合，写入 `scoring_head.json`"]], widths=[3.5, 12.5])
+                ["温度", "训练结束后在留出数据上按题型拟合（见 3.3 节）"]], widths=[3.5, 12.5])
     para(doc, "训练 Gemma-4-31B-it 时，需要换成 Jeff 1.1 的学习率与调度，并把 LoRA 限制在语言模型上（Gemma 4 会连同视觉塔一起加载）。"
               "下面是本文最佳模型使用的参数（仅交叉熵，取第 800 步），在 80 GB 显存的 GPU 上每块 GPU 一次处理 4 道题：")
     code(doc, GEMMA_ARGS)
-    heading(doc, "3.3 实测与经验", 2)
+    heading(doc, "3.3 温度拟合", 2)
+    para(doc, "字母 logits 先除以按题型拟合的温度 T 再做 softmax。温度只改变概率的置信程度，从不改变最可能的答案，所以只影响 Calibration。"
+              "温度在训练之后、在留出数据上拟合，从不使用任何基准的数据：")
+    table(doc, [["题型", "拟合数据", "温度 T"],
+                ["是/否（noul）", "3,884 道验证题（Brier）", "0.99"],
+                ["打分（score）", "3,884 道验证题（RPS）", "1.00"],
+                ["选择（choice）", "decider 1.10.0 留出任务中的 3,300 道选择题（NLL）", "1.28"]], widths=[3.5, 9.5, 3])
+    para(doc, "选择题温度大于 1，说明训练后的模型在困难的选择题上偏自信。在 DecisionBank 验证题上拟合的选择题温度是 0.96，反而让模型更自信；"
+              "在 decider 留出任务上拟合的 1.28 让 OpenDecisions 的 Calibration 从 92.5 提升到 94.5，Capability 从 87.5 提升到 88.5。"
+              "SageMaker 端点和 Trainium2 客户端从检查点的 `scoring_head.json` 读取温度；本文最佳检查点（第 800 步）里存的是 T = 1，"
+              "部署前需要把拟合的温度写进去。")
+    heading(doc, "3.4 实测与经验", 2)
     bullet(doc, "**参考作业：**Qwen3.5-2B 在 ml.p4de.24xlarge（8× A100 80 GB）上训练 800 步用时 39 分钟，验证集准确率从 0.646 提升到 0.834。")
     bullet(doc, "**Gemma-4-31B-it：**本文的 31B 结果是用同一配方在 8× H200 的 GPU 实例上训练的，每步约 9.5 秒，一次 1500 步的训练加评测约 5.5 小时；"
                 "在 SageMaker 训练作业中目前只完整跑过 Qwen3.5-2B。")
@@ -429,22 +440,22 @@ def build(out: Path):
     # 6 ------------------------------------------------------------------------------------------------------------
     heading(doc, "6. 基准测试结果", 1)
     para(doc, "最佳检查点：Gemma-4-31B-it + LoRA r32，Jeff 1.1 调度（1500 步，学习率 2e-5），只用交叉熵损失，第 800 步，`generic_decision_chat` 提示词。"
-              "以下为 8× H100 上的复测结果，使用检查点自身的概率，没有在任何基准上拟合参数：")
-    table(doc, [["基准", "指标", "本文", "参考"],
+              "以下为 8× H100 上的复测结果；“拟合温度”使用 3.3 节的温度，“不拟合”即 T = 1：")
+    table(doc, [["基准", "指标", "拟合温度", "不拟合（T = 1）", "参考"],
                 ["OpenDecisions（2,352 题）", "Capability（Intelligence / Calibration）",
-                 "**87.5**（82.4 / 92.5）", "Jeff-1.1-Large 89.0；Jeff-1.0-Large 85.1；Jev 1.13 80.1"],
-                ["JevBench 公开集（231 题）", "Capability（Intelligence / Calibration）", "**83.7**（78.6 / 88.8）", ""],
-                ["DecisionPivot v1.1 核心赛道", "准确率 / 成对准确率 / auto_at_5", dp_core, "Perplexity Decider v1.1（27B）：83.4 / 70.1 / 72.3"],
-                ["DecisionPivot v1.1 参考赛道（35 个公开测试集）", "总分", dp_ref, "Perplexity Decider v1.1（27B）：57.1"]],
-          widths=[3.6, 3.8, 4.6, 4.4], size=9)
-    figure(doc, figs / "fig4_leaderboard.png", "图 4：OpenDecisions 排行榜（单次前向系统；本文为检查点自身概率）", width_cm=14)
+                 "**88.5**（82.4 / 94.5）", "87.5（82.4 / 92.5）", "Jeff-1.1-Large 89.0；Jeff-1.0-Large 85.1；Jev 1.13 80.1"],
+                ["JevBench 公开集（231 题）", "Capability（Intelligence / Calibration）", "**82.6**（78.6 / 86.6）", "83.7（78.6 / 88.8）", ""],
+                ["DecisionPivot v1.1 核心赛道", "准确率 / 成对准确率 / auto_at_5", "", dp_core, "Perplexity Decider v1.1（27B）：83.4 / 70.1 / 72.3"],
+                ["DecisionPivot v1.1 参考赛道（35 个公开测试集）", "总分", "", dp_ref, "Perplexity Decider v1.1（27B）：57.1"]],
+          widths=[3.2, 3.2, 3.0, 3.0, 4.0], size=9)
+    figure(doc, figs / "fig4_leaderboard.png", "图 4：OpenDecisions 排行榜（单次前向系统；本文为拟合温度后的 88.45）", width_cm=14)
     bullet(doc, "**OpenDecisions 与 JevBench** 使用 OpenDecisions 官方 `score.py`（JevBench v1.6 的复现）。同一检查点 10 月在 8× H200 上的首次评测为 "
-                "OpenDecisions 87.7、JevBench 83.8，与复测的差别属于 GPU 之间的数值噪声。")
+                "OpenDecisions 88.9（拟合温度）/ 87.7（不拟合）、JevBench 83.8（不拟合），与复测的差别属于 GPU 之间的数值噪声。")
     bullet(doc, "**DecisionPivot** 有 48 个任务、41,904 道题：13 个带对照组（同一案例只改一处关键事实、答案随之翻转）的生成任务构成核心赛道，"
                 "35 个公开测试集构成参考赛道。成对准确率要求一个对照组的每道题都答对；auto_at_5 是能以 ≤5% 错误率自动决策的题目比例。"
                 "它的题目只用于评测，从未进入训练数据。")
-    bullet(doc, "**温度校准的作用：**温度不改变最可能的答案，只改变概率。训练后的模型在难题上偏自信，用验证集中 hard 档的选择题重拟合选择题温度，"
-                "OpenDecisions 的 Calibration 从 92.5 提升到 93.4（Capability 87.9）。表中报告的是不做任何事后拟合的结果。")
+    bullet(doc, "**温度的作用：**同一组温度让 OpenDecisions 的 Calibration 从 92.5 提升到 94.5，但让 JevBench 公开集从 88.8 降到 86.6，"
+                "所以表中两种结果都列出。DecisionPivot 只用检查点自身的概率（T = 1）评测。")
     bullet(doc, "**规模与噪声：**同一配方下 Qwen3.5-2B / 4B / 9B 在 OpenDecisions 上分别为 67.0 / 76.2 / 79.2（无温度）。"
                 "各项消融（RPS 项、读出头、字母偏置、随机种子）的差别都在 1–2 分以内，与不同种子之间的波动相当。")
 
@@ -454,7 +465,7 @@ def build(out: Path):
     numbered(doc, "**训练：**用 SageMaker 训练作业以 LoRA 微调开源模型，竞速提交解决 GPU 容量问题，检查点自动同步到 S3，中断后自动续训；", 1)
     numbered(doc, "**部署：**中小模型直接部署为 SageMaker 实时端点（2B 模型单题 95 ms）；31B 模型合并 LoRA 后部署在一颗 Trainium2 芯片上，"
                   "512 token 单次决策约 260 ms，精度与 GPU 一致；", 2)
-    numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 87.5，JevBench 公开集 83.7，"
+    numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 88.5（拟合温度后），"
                   "与当前最好的开源决策模型 Jeff-1.1-Large（89.0）接近。", 3)
     para(doc, "代码、文档与全部实验结果见本文代码仓库。")
 

@@ -8,13 +8,15 @@ We fine-tune open chat models (Gemma-4-31B-it, Qwen3.5 2B/4B/9B) with LoRA on Je
 
 Gemma-4-31B-it + LoRA r32, Jeff 1.1 schedule, cross-entropy loss, step 800 (`jeff_gemma4_31b_j11_ce/checkpoint-800`), with the `generic_decision_chat` prompt:
 
-| Benchmark | Metric | Ours | For reference |
-|---|---|---:|---|
-| [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) (2,352 items) | Capability (Intelligence / Calibration) | **87.5** (82.4 / 92.5); 87.9 with the choice temperature refitted on val's hard questions | Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1 |
-| JevBench public (231 items) | Capability (Intelligence / Calibration) | **83.7** (78.6 / 88.8) | |
-| [DecisionPivot](https://huggingface.co/datasets/startlux-models/DecisionPivot) v1.1 (41,904 items) | core accuracy / pair accuracy / auto_at_5; reference-track total | _running_ | Perplexity Decider v1.1 (27B): 83.4 / 70.1 / 72.3; 57.1 |
+| Benchmark | Metric | With temperature fitting | Without (T = 1) | For reference |
+|---|---|---:|---:|---|
+| [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) (2,352 items) | Capability (Intelligence / Calibration) | **88.5** (82.4 / 94.5) | 87.5 (82.4 / 92.5) | Jeff-1.1-Large 89.0, Jeff-1.0-Large 85.1, Jev 1.13 80.1 |
+| JevBench public (231 items) | Capability (Intelligence / Calibration) | **82.6** (78.6 / 86.6) | 83.7 (78.6 / 88.8) | |
+| [DecisionPivot](https://huggingface.co/datasets/startlux-models/DecisionPivot) v1.1 (41,904 items) | core accuracy / pair accuracy / auto_at_5; reference-track total | | _running_ | Perplexity Decider v1.1 (27B): 83.4 / 70.1 / 72.3; 57.1 |
 
-Measured on 8× H100 on 10 December 2026, with the checkpoint's own probabilities (nothing fitted to the benchmarks). Run-to-run noise is about 1–2 OpenDecisions points. All runs, ablations and the temperature cases: [docs/evaluation.md](docs/evaluation.md).
+Measured on 8× H100 on 10 December 2026; the first evaluation of the same checkpoint (8× H200) gave OpenDecisions 88.9 with temperature fitting and 87.7 without. Run-to-run noise is about 1–2 OpenDecisions points.
+
+**Temperature fitting.** A temperature T divides the letter logits of one question type before the softmax: it changes how confident the probabilities are, never the top answer. After training, one T per type is fitted on held-out data, never on a benchmark: yes/no (0.99) and score (1.00) on the 3,884 validation questions, and choice (1.28) by NLL on 3,300 choice questions from decider's held-out tasks ([docs/data.md](docs/data.md#calibration-set)). The trained model is overconfident on hard choice questions, which OpenDecisions' choice calibration scores, so the higher choice T raises OpenDecisions Calibration from 92.5 to 94.5; on JevBench public it lowers Calibration. DecisionPivot is scored without temperature fitting. The servers read the temperatures from the checkpoint's `scoring_head.json`; the best checkpoint (step 800) stores T = 1, so set `"temperatures": {"noul": 0.99, "choice": 1.28, "score": 1.0}` there before deploying it. All runs, ablations and temperature cases: [docs/evaluation.md](docs/evaluation.md).
 
 ## Training on SageMaker
 

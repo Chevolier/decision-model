@@ -24,7 +24,7 @@ python3 scripts/jeff_to_swift.py --out data/jeff_swift --train_only # train and 
 
 ## Evaluation sets
 
-After conversion, everything is in `data/jeff_swift/eval/`:
+After conversion, everything is in `data/jeff_swift/eval/` (the calibration set in `data/jeff_swift/extra/`, below):
 
 | Set | Rows | Notes |
 |---|---:|---|
@@ -35,6 +35,12 @@ After conversion, everything is in `data/jeff_swift/eval/`:
 | `val_hard` | 3,000 | hard DecisionBank rows not in the 260k (`scripts/make_hard_calibration.py`), for comparing temperature fits |
 
 The paper's own samples are not published, so ours have the same sizes, not the same items. Not available: the TypeSafe example set, the synthetic held-out sets, the OpenDecisions pilot and JevBench's sealed items.
+
+### Calibration set
+
+`extra/decider_heldout_rest.jsonl` (3,750 rows, 3,300 of them choice questions) is the set the reported choice temperature is fitted on (the `decider_temperature` case, [evaluation.md](evaluation.md#temperature-cases)). Its rows come from 25 held-out tasks of [decider](https://github.com/Mapika/decider) 1.10.0: 150 per task, seed 0, excluding tasks that are evaluation sets here (TREC, SciQ, CB) and the rows of an earlier 7,800-row evaluation sample. The trained models are overconfident on these tasks the way they are on OpenDecisions' hard tier, unlike on DecisionBank's own validation rows.
+
+Building it needs decider's data pipeline (about 95 public datasets), which is no longer vendored. To rebuild it, check out commit `8a446e6` (the last one with `decider/`) and run `scripts/build_decider_data.sh`, `scripts/fetch_jeff_data.sh decider sample` and `scripts/make_decider_calibration.py` there. decider downloads its datasets without pinned revisions, so a rebuild can differ slightly from our file.
 
 **DecisionPivot** is downloaded separately and converted with `scripts/decisionpivot.py` ([evaluation.md](evaluation.md#decisionpivot)).
 

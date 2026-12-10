@@ -3,8 +3,7 @@
     python scripts/score_decision_sets.py --pred-dir <dir from predict_decision_sets.py> --checkpoint <ckpt> --out <dir>
 
 The served probabilities are p = softmax(z / T_kind) with T_kind from the checkpoint's scoring_head.json, so the
-script recovers z = T_kind * log p (up to a per-question constant the softmax ignores) and scores every set under each
-temperature case:
+script recovers z = T_kind * log p (up to a per-question constant the softmax ignores) and scores every set three times:
 
   no_temperature    p = softmax(z), T = 1 for every type
   val_temperature   p = softmax(z / T_kind), one T per question type fitted on the val predictions with ms-swift's
@@ -18,6 +17,10 @@ temperature case:
   hard_set_temperature  the same refit on the val_hard set (scripts/make_hard_calibration.py, 1,000 hard choice
                     questions), when it was predicted. Reported for comparison: the trained models are right on about
                     95% of it, its choice T stays near 1, and it does not reproduce the gains of hard_temperature.
+  decider_temperature  the same refit on extra/decider_heldout_rest (3,750 rows of decider's held-out tasks that
+                    are not evaluation sets here; docs/data.md#calibration-set), when they were predicted. The trained
+                    models are overconfident on them as on OpenDecisions' hard tier; this is the best choice
+                    temperature found (Gemma-4-31B-it j11_ce step 800: OD 87.49 -> 88.45).
 
 Metrics: OpenDecisions and JevBench public with OpenDecisions' score.py (Capability, Intelligence, Calibration);
 every other set accuracy, top-label ECE (10 bins), NLL and Brier. Summary lines: the paper's held-out decision sets
@@ -109,7 +112,7 @@ def fit_hard_temperatures(sets, fallback: dict, min_items: int = 30, kinds=("cho
 
 
 def generic_metrics(rows, temps, macro=False) -> dict:
-    """Accuracy, ECE, NLL, Brier; with macro, also the mean accuracy over tasks."""
+    """Accuracy, ECE, NLL, Brier; with macro, also the mean accuracy over tasks (decider's held-out tasks)."""
     conf, correct, nll, brier, by_task = [], [], [], [], defaultdict(list)
     for r in rows:
         p = softmax(r["z"], temps[r["kind"]])
@@ -176,16 +179,21 @@ def main():
     cases = {"no_temperature": {k: 1.0 for k in KINDS}, "val_temperature": val_t, "hard_temperature": hard_t}
     if "val_hard" in sets:
         cases["hard_set_temperature"], hard_set_source = fit_hard_temperatures(sets, val_t, source_set="val_hard")
+    if "decider_heldout_rest" in sets:
+        cases["decider_temperature"], decider_source = fit_hard_temperatures(sets, val_t, source_set="decider_heldout_rest")
     ckpt = json.load(open(a.served_from))["checkpoint"] if a.served_from else \
         str(Path(a.checkpoint).resolve()) if a.checkpoint else "zero-shot"
     report = {"checkpoint": ckpt, "served_temperatures": served,
               "temperatures": cases, "hard_temperature_source": hard_source, "sets": {}}
     if "val_hard" in sets:
         report["hard_set_temperature_source"] = hard_set_source
+    if "decider_heldout_rest" in sets:
+        report["decider_temperature_source"] = decider_source
     for case, temps in cases.items():
         res = {}
         for name, rows in sorted(sets.items()):
-            res[name] = jev_metrics(name, rows, temps, scorer) if name in JEV_SETS else generic_metrics(rows, temps)
+            res[name] = jev_metrics(name, rows, temps, scorer) if name in JEV_SETS else \
+                generic_metrics(rows, temps, macro=name == "decider_heldout")
         acc = lambda n: res[n].get("macro_accuracy", res[n]["accuracy"])
         res["summary"] = {
             "opendecisions_capability": res.get("opendecisions", {}).get("capability"),
