@@ -1,0 +1,4 @@
+This directory is a copy of contrib/models/gemma4 from vLLM Neuron (https://github.com/vllm-project/vllm-neuron),
+release 0.32.0.1.3.0, as shipped in the Neuron DLAMI under /source-repos. Apache License 2.0. It is unchanged; its
+README credits the model code to Armin Agha-Ebrahim (GitHub: arminagha1234). Install it with
+`pip install --no-deps -e neuron/gemma4` (the README's `contrib/models/gemma4` path refers to the upstream layout).
