@@ -305,11 +305,11 @@ def build(out: Path):
               "如何用 SageMaker 实时端点或 AWS Trainium2（Amazon EC2 trn2.3xlarge + vLLM Neuron）部署它，"
               "以及它在 OpenDecisions、JevBench 公开集和 DecisionPivot 三个基准上的表现。我们最好的模型基于 Gemma-4-31B-it，"
               "在 OpenDecisions 上 Capability 为 88.9（训练后拟合温度；不拟合时为 87.7），与 Jeff-1.1-Large（89.0）接近，DecisionPivot 参考赛道 56.8；"
-              "在一块 Trainium2 芯片上，单次决策在 512 个 token 的提示下约 260 ms，每小时可处理约 1.3 万道 OpenDecisions 规模的题目；一块 H100 上分别为 167 ms 和约 2.3 万道。")
+              "在一块 Trainium2 芯片上，单次决策在 512 个 token 的提示下约 260 ms，每小时可处理约 1.3 万道 OpenDecisions 规模的题目；一块 H100 上分别为 167 ms 和约 2.3 万道；按实例价格折算，Trainium2 每百万次决策约 $173，H100 为 $253–295。")
 
     para(doc, "**目录**", size=11)
     for i, s_ in enumerate(["Jev 式决策模型简介", "方案架构", "在 SageMaker 上训练", "部署到 SageMaker 实时端点",
-                            "部署到 AWS Trainium2 与推理速度", "基准测试结果", "总结", "参考资料"], 1):
+                            "部署到 AWS Trainium2：速度与成本", "基准测试结果", "总结", "参考资料"], 1):
         para(doc, f"{i:02d}  {s_}", size=10.5, space_after=1)
 
     para(doc, "**相关产品：**Amazon SageMaker AI — 托管的模型训练与实时推理；AWS Trainium — 面向生成式 AI 的自研加速芯片"
@@ -403,7 +403,7 @@ def build(out: Path):
               "（速度见 5.4 节），但尚未以这种方式创建过端点。另一种选择是下一节的 Trainium2 方案。")
 
     # 5 ------------------------------------------------------------------------------------------------------------
-    heading(doc, "5. 部署到 AWS Trainium2 与推理速度", 1)
+    heading(doc, "5. 部署到 AWS Trainium2：速度与成本", 1)
     heading(doc, "5.1 部署方式", 2)
     para(doc, "我们把 Gemma-4-31B-it 部署在一台 trn2.3xlarge 上（1 颗 Trainium2 芯片，LNC=2 时 4 个逻辑 NeuronCore，96 GB HBM，TP=4）。"
               "一次决策只是一次预填充加一个输出 token：服务端（vLLM Neuron，OpenAI 兼容接口）以 `max_tokens=1` 返回下一个 token 的前 64 个对数概率，"
@@ -458,8 +458,23 @@ def build(out: Path):
                 "批大小 16 在 80 GB 显存里放不下，所以 31B 模型的端点应设置 `MAX_BATCH_SIZE=2`。")
     bullet(doc, "**整台实例：**8 块 GPU 各跑一个副本、同时测量，批大小 1 时共 43.3 题/秒，批大小 2 时共 52.4 题/秒，"
                 "约每小时 19 万道 OpenDecisions 规模的题目；每块 GPU 的速度与单独运行时相同。")
-    bullet(doc, "**与 Trainium2 相比：**一块 H100 的单次决策延迟是一颗 Trainium2 芯片的 1.0–1.6 倍快，吞吐（6.5 对 3.6 题/秒）约 1.8 倍。"
-                "选择时还应结合两种实例的价格与可用容量，按每道题的成本比较。")
+    bullet(doc, "**与 Trainium2 相比：**一块 H100 的单次决策延迟是一颗 Trainium2 芯片的 1.0–1.6 倍快，吞吐（6.5 对 3.6 题/秒）约 1.8 倍。")
+    heading(doc, "5.5 成本：每百万次决策", 2)
+    para(doc, "按实测吞吐和 Amazon EC2 的价格折算每百万道 OpenDecisions 规模题目的成本（Linux，美元）。按需价格取自 2026 年 12 月 9 日发布的公开价目表"
+              "（us-east-1 与 us-east-2 相同）；Trn2 实例目前通过 EC2 Capacity Blocks for ML 购买，没有按需价格，"
+              "Capacity Block 价格为 2026 年 12 月 10 日查询到的 24 小时报价，会随时间和时长变化：")
+    table(doc, [["实例", "购买方式", "每小时价格", "每块芯片 / GPU", "每小时题数", "每百万次决策"],
+                ["trn2.3xlarge（1 颗 Trainium2）", "Capacity Block，sa-east-1", "$2.24", "$2.24", "12,960", "**$173**"],
+                ["p5.4xlarge（1 块 H100）", "按需", "$6.88", "$6.88", "23,292", "$295"],
+                ["p5.48xlarge（8 块 H100）", "按需", "$55.04", "$6.88", "188,568", "$292"],
+                ["p5.48xlarge（8 块 H100）", "Capacity Block，us-east-2", "$47.76", "$5.97", "188,568", "$253"]],
+          widths=[3.8, 3.4, 2.2, 2.4, 2.4, 2.4], size=9)
+    bullet(doc, "**Trainium2 每次决策便宜约 30–40%：**H100 每块快 1.8 倍，但每小时价格是一颗 Trainium2 芯片的 2.7–3.1 倍。"
+                "trn2.48xlarge（16 颗芯片）在 us-east-2 的 Capacity Block 报价为每小时 $35.76，按芯片同样是 $2.24；"
+                "假设每颗芯片一个副本、速度与 trn2.3xlarge 相同（未实测），一台每小时约可处理 21 万道题。")
+    bullet(doc, "**延迟优先时选 H100：**512 token 以内 H100 约 165 ms，Trainium2 为 166–260 ms；长提示词上 H100 也快 1.2–1.5 倍。")
+    bullet(doc, "以上是 EC2 实例价格；SageMaker 实时端点的 ml.* 实例另行计价。Trainium2 的速度为基座模型（合并 LoRA 后的权重计算量相同），"
+                "H100 为训练好的检查点（LoRA 未合并）。")
 
     # 6 ------------------------------------------------------------------------------------------------------------
     heading(doc, "6. 基准测试结果", 1)
@@ -491,7 +506,7 @@ def build(out: Path):
     para(doc, "本文展示了在亚马逊云科技上构建 Jev 式决策模型的完整路径：")
     numbered(doc, "**训练：**用 SageMaker 训练作业以 LoRA 微调开源模型，竞速提交解决 GPU 容量问题，检查点自动同步到 S3，中断后自动续训；", 1)
     numbered(doc, "**部署：**中小模型直接部署为 SageMaker 实时端点（2B 模型单题 95 ms）；31B 模型合并 LoRA 后部署在一颗 Trainium2 芯片上，"
-                  "512 token 单次决策约 260 ms，精度与 GPU 一致；同一模型在一块 H100 上为 167 ms、6.5 题/秒；", 2)
+                  "512 token 单次决策约 260 ms，精度与 GPU 一致；同一模型在一块 H100 上为 167 ms、6.5 题/秒，但每百万次决策 Trainium2 便宜约 30–40%；", 2)
     numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 88.9（拟合温度后），"
                   "与当前最好的开源决策模型 Jeff-1.1-Large（89.0）接近。", 3)
     para(doc, "代码、文档与全部实验结果见本文代码仓库。")
