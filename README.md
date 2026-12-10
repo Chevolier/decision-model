@@ -2,7 +2,7 @@
 
 A Jev-style **decision model**: given a state (text, a JSON record or a conversation) and a typed question (one of N options, yes/no, or a level on a scale), it returns a calibrated probability for every option. The answer comes from **one forward pass and one output token**: each option is written behind a letter, and the model's letter logits at the last prompt token, plus a trained bias and divided by a fitted temperature, give the option probabilities.
 
-We fine-tune open chat models (Gemma-4-31B-it, Qwen3.5 2B/4B/9B) with LoRA on Jeff's DecisionBank-260k, using a vendored, modified [ms-swift](https://github.com/modelscope/ms-swift). Training runs as an Amazon SageMaker training job or on any 8-GPU host. The trained model serves from a SageMaker real-time endpoint or, for Gemma-4-31B-it, from AWS Trainium2 with vLLM Neuron.
+We fine-tune open chat models (Gemma-4-31B-it, Qwen3.5 2B/4B/9B) with LoRA on Jeff's DecisionBank-260k, using a vendored, modified [ms-swift](https://github.com/modelscope/ms-swift). Training runs as an Amazon SageMaker training job. The trained model serves from a SageMaker real-time endpoint or, for Gemma-4-31B-it, from AWS Trainium2 with vLLM Neuron.
 
 ## Best results
 
@@ -37,8 +37,15 @@ python sagemaker/submit_training_job.py --image "{account}.dkr.ecr.{region}.amaz
 ```
 
 - Checkpoints sync to `$B/jobs/<job>/checkpoints/` during training. After a spot interruption the job resumes from the latest one.
-- Arguments after `--` go to `swift sft`. For Gemma-4-31B-it, add `--learning_rate 2e-5` and the language-model `--target_regex` from [docs/training.md](docs/training.md), at 4 questions per GPU. Our Gemma runs were trained on a GPU host; on SageMaker only Qwen3.5-2B has been run so far (8× A100, 800 steps in 39 minutes).
-- Instance quotas, monitoring, recipe overrides and local debugging: [docs/sagemaker.md](docs/sagemaker.md). The same recipe on your own 8-GPU host: [docs/training.md](docs/training.md).
+- Arguments after `--` go to `swift sft`. For the best Gemma-4-31B-it recipe, point `--model-s3` at Gemma-4-31B-it, use 4 questions per GPU on 80 GB GPUs, and add:
+
+  ```bash
+  -- --group_by_length true --max_steps 1500 --warmup_steps 250 --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' \
+     --learning_rate 2e-5 --loss_type scoring \
+     --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'
+  ```
+- Measured on SageMaker: Qwen3.5-2B on `ml.p4de.24xlarge` (8× A100), 800 steps in 39 minutes, val accuracy 0.646 → 0.834. Gemma-4-31B-it has not been run as a SageMaker job yet.
+- Instance quotas, monitoring, recipe overrides and outputs: [docs/sagemaker.md](docs/sagemaker.md). The recipe in detail: [docs/training.md](docs/training.md).
 
 ## Inference on SageMaker
 
@@ -87,7 +94,7 @@ With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 a
 
 | Document | Content |
 |---|---|
-| [docs/training.md](docs/training.md) | training on an 8-GPU host: environment, recipe, the runs behind the results, time and memory |
+| [docs/training.md](docs/training.md) | the training recipe, the Gemma-4-31B-it settings behind the results, outputs, time and memory |
 | [docs/data.md](docs/data.md) | training, validation and evaluation data, and how they are built |
 | [docs/evaluation.md](docs/evaluation.md) | the evaluation suite, metrics, temperature cases, DecisionPivot, and every result |
 | [docs/model.md](docs/model.md) | prompt templates, the letter readout and other heads, and what was changed in ms-swift |
