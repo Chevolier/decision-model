@@ -126,6 +126,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 | `scripts/queue_*.sh`, `scripts/smoke_batch_size.sh` | the experiment queues (with retries) and the batch-size smoke test |
 | `scripts/refit_temperature.py` | refit a trained checkpoint's temperatures from its `decider_val` predictions, e.g. with RPS for score questions |
 | `decision_records/` | converts decider examples and OpenDecisions items into ms-swift decision records |
+| `sagemaker/` | SageMaker image, training entry, inference server, job submission, endpoint deployment and test ([docs/sagemaker_handoff.md](docs/sagemaker_handoff.md)) |
 | `docker/Dockerfile` | the image (verl + transformers 5.17 + `ms-swift/` + flash-linear-attention) |
 | `neuron/` | serving on AWS Trainium2 with vLLM Neuron: the vendored Gemma 4 contrib model, server script, decision client, benchmark, HF comparison, LoRA merge and measured results ([docs/trn2_deployment.md](docs/trn2_deployment.md)) |
 | `tests/` | unit tests |
@@ -141,6 +142,7 @@ Definitions and formulas: [docs/metrics.md](docs/metrics.md).
 - [docs/evaluation.md](docs/evaluation.md): validation, held-out tasks, OpenDecisions evaluation and its options.
 - [docs/model.md](docs/model.md): prompt templates, letter readout, and the changes made to ms-swift.
 - [docs/trn2_deployment.md](docs/trn2_deployment.md): serving Gemma-4-31B-it on a trn2.3xlarge with vLLM Neuron: setup, accuracy against GPU and HF, latency and throughput.
+- [docs/sagemaker_handoff.md](docs/sagemaker_handoff.md): training as SageMaker training jobs, deploying a checkpoint as a SageMaker endpoint, request format and testing (in Chinese).
 - [docs/metrics.md](docs/metrics.md): Capability, Intelligence, Calibration, TVD and the `distill_rps` loss.
 
 ## References
