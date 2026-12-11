@@ -73,10 +73,41 @@ aws s3 sync ~/models/gemma4-31b-decision $B/models/gemma4-31b-decision/
 python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 \
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
     --merged-model-s3 $B/models/gemma4-31b-decision/ --instance-type ml.p5.48xlarge \
-    --temperatures '{"noul": 0.99, "choice": 1.28, "score": 1.0}'
+    --temperatures '{"noul": 0.99, "choice": 1.28, "score": 1.0}'   # 等到 InService 才返回"""
+
+TEST_CMD = r"""# 另开一个终端看启动日志：merged / vLLM replica(s) / ready 依次出现即正常；start-up failed 时错误在上面几行
+aws logs tail /aws/sagemaker/Endpoints/decision-gemma4-31b --region us-east-1 --follow \
+    | grep --line-buffered "\[serve\]\|rror"
+
+# 完整测试：示例、错误处理、验证集准确率与延迟，最后一行应为 ALL CHECKS PASSED
 python sagemaker/test_endpoint.py --endpoint decision-gemma4-31b --region us-east-1 \
     --val-file data/jeff_swift/val.jsonl --n 512
-python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --delete   # 端点按小时计费"""
+
+# 用 AWS CLI 发一个请求
+aws sagemaker-runtime invoke-endpoint --region us-east-1 --endpoint-name decision-gemma4-31b \
+    --content-type application/json --cli-binary-format raw-in-base64-out \
+    --body '{"id": "t1", "state": {"ticket": "My card was charged twice for the same order #4411."},
+             "question": {"type": "choice", "instructions": "Which team should handle this ticket?",
+                          "criteria": {"billing": "payments, refunds, charges",
+                                       "shipping": "delivery and tracking",
+                                       "technical": "app or website problems"}}}' /dev/stdout
+
+# 用完删除（端点按小时计费；S3 上的模型保留，随时可以重新部署）
+python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --delete"""
+
+INVOKE_PY = r"""import boto3, json
+
+rt = boto3.client("sagemaker-runtime", region_name="us-east-1")
+body = {"instances": [
+    {"id": "q1", "state": "Text 1: How do I reset my password?\nText 2: How can I change my password?",
+     "question": {"type": "noul", "instructions": "Are these two questions asking the same thing?"}},
+    {"id": "q2", "state": "Review: The food was cold and the waiter ignored us for 40 minutes.",
+     "question": {"type": "score", "instructions": "How positive is this review?",
+                  "criteria": ["very negative", "negative", "neutral", "positive", "very positive"]}}]}
+r = rt.invoke_endpoint(EndpointName="decision-gemma4-31b", ContentType="application/json",
+                       Body=json.dumps(body))
+for p in json.loads(r["Body"].read())["predictions"]:
+    print(p["id"], p["answer"], dict(zip(p["keys"], [round(x, 3) for x in p["probs"]])))"""
 
 TRN2_CMD = r"""VENV=/opt/aws_neuronx_venv_pytorch_inference_vllm_0_32_0_1_3_0     # Neuron DLAMI 自带
 sudo $VENV/bin/pip install --no-deps --no-build-isolation -e neuron/gemma4   # Gemma 4 的 vLLM Neuron 模型
@@ -541,10 +572,18 @@ def build(out: Path):
               "与第 6 节测速用的是同一条代码路径。")
     para(doc, "`deploy_endpoint.py` 把模型组装到 S3（基座加 LoRA 检查点，服务端启动时合并；或者直接给合并好的模型），"
               "创建模型、端点配置和端点；端点已存在时原地更新、不中断服务；遇到容量或配额不足时自动尝试下一个实例类型。"
-              "Gemma-4-31B-it 的权重有 62 GB，先合并一次 LoRA 再上传，每块 H100 一个副本。端点按小时计费，测试完记得删除：")
+              "Gemma-4-31B-it 的权重有 62 GB，先合并一次 LoRA 再上传，每块 H100 一个副本。"
+              "基座或合并后的模型必须和端点在同一区域，检查点可以在别的区域。")
+    heading(doc, "4.1 部署", 2)
     code(doc, DEPLOY_CMD, "Bash")
-    para(doc, "请求可以是一道题、一个列表或 `{\"instances\": [...]}`，每道题返回选项名 `keys`、校准后的概率 `probs` 和最可能的答案 `answer`"
-              "（见第 1 节的例子）；格式错误返回 HTTP 400。")
+    heading(doc, "4.2 查看启动、测试和删除", 2)
+    para(doc, "创建端点后约 5 分钟容器启动，CloudWatch 日志组才出现。启动失败时 SageMaker 会反复重启容器，直到启动超时（默认 20 分钟）"
+              "才把端点标为失败，所以出问题时直接看日志，不必等待。处于 Creating 状态的端点不能删除，想立即重试就换一个 `--name` 或区域。")
+    code(doc, TEST_CMD, "Bash")
+    para(doc, "在程序里调用：请求可以是一道题、一个列表或 `{\"instances\": [...]}`，每道题返回选项名 `keys`、校准后的概率 `probs`"
+              "和最可能的答案 `answer`（见第 1 节的例子）；格式错误返回 HTTP 400，SageMaker 以 `ModelError` 转给调用方。")
+    code(doc, INVOKE_PY, "Python")
+    heading(doc, "4.3 实测结果", 2)
     para(doc, "我们用 Qwen3.5-2B 把训练和部署完整跑了一遍（2026 年 12 月 11 日）：训练作业在 us-east-1 的 ml.p4d.24xlarge 上 45 分钟完成 800 步，"
               "验证集准确率 0.836；端点部署在 us-east-2 的 ml.g6e.xlarge（一块 L40S）上，创建后 9 分钟可用（启动时合并 LoRA 只要 13 秒）。")
     table(doc, [["指标（Qwen3.5-2B，checkpoint-800，一台 ml.g6e.xlarge）", "vLLM 端点", "旧的 TransformersEngine 端点"],

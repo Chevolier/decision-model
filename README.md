@@ -68,16 +68,16 @@ python sagemaker/submit_training_job.py --image "{account}.dkr.ecr.{region}.amaz
 
 The endpoint serves the model with **vLLM**: one vLLM server per GPU (a full model on each GPU) behind a small front end (`sagemaker/serve.py`) that answers SageMaker's `/ping` and `/invocations`. A decision is one prefill and one output token; the front end renders the prompt, asks vLLM for the next-token log-probabilities and applies the trained letter head, the same code path as the benchmarks in [docs/speed.md](docs/speed.md).
 
+**1. Deploy.** `deploy_endpoint.py` returns once the endpoint is InService (about 9 minutes for Qwen3.5-2B) and tries the next `--instance-type` when one has no capacity or quota. The base or merged model must be in the endpoint's region.
+
 Qwen3.5-2B: give the base model and the checkpoint; the server merges the LoRA into the base weights at start-up.
 
 ```bash
-python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
+python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-2 \
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
-    --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ --base-model-s3 $B/models/Qwen3.5-2B/ \
+    --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ \
+    --base-model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/Qwen3.5-2B/" \
     --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
-python sagemaker/test_endpoint.py --endpoint decision-qwen35-2b --region us-east-1 \
-    --val-file data/jeff_swift/val.jsonl --n 512                  # examples, error handling, accuracy, latency
-python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete   # endpoints bill by the hour
 ```
 
 Gemma-4-31B-it: merge the LoRA once (62 GB of weights), upload the merged model and serve one replica per GPU; `--temperatures` sets the fitted temperatures (the step-800 checkpoint stores T = 1):
@@ -89,12 +89,42 @@ python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
     --merged-model-s3 $B/models/gemma4-31b-decision/ --instance-type ml.p5.48xlarge \
     --temperatures '{"noul": 0.99, "choice": 1.28, "score": 1.0}'
-python sagemaker/test_endpoint.py --endpoint decision-gemma4-31b --region us-east-1
-python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --delete
 ```
 
+**2. Watch the start-up, test, call and delete.** The log group appears when the container starts, about 5 minutes after creation. A healthy start prints `merged`, `vLLM replica(s)` and `ready`; after `start-up failed` the error is in the lines above, and SageMaker keeps restarting the container for up to 20 minutes before it fails the endpoint, so read the log rather than wait.
+
+```bash
+EP=decision-qwen35-2b; R=us-east-2         # Gemma-4-31B-it: EP=decision-gemma4-31b; R=us-east-1
+aws logs tail /aws/sagemaker/Endpoints/$EP --region $R --follow | grep --line-buffered "\[serve\]\|rror"
+python sagemaker/test_endpoint.py --endpoint $EP --region $R \
+    --val-file data/jeff_swift/val.jsonl --n 512        # examples, error handling, accuracy, latency: ALL CHECKS PASSED
+aws sagemaker-runtime invoke-endpoint --region $R --endpoint-name $EP \
+    --content-type application/json --cli-binary-format raw-in-base64-out \
+    --body '{"id": "t1", "state": "Text 1: How do I reset my password?\nText 2: How can I change my password?",
+             "question": {"type": "noul", "instructions": "Are these two questions asking the same thing?"}}' /dev/stdout
+python sagemaker/deploy_endpoint.py --name $EP --region $R --delete     # endpoints bill by the hour; S3 files stay
+```
+
+From Python:
+
+```python
+import boto3, json
+rt = boto3.client("sagemaker-runtime", region_name="us-east-2")   # Gemma-4-31B-it: us-east-1
+body = {"instances": [
+    {"id": "q1", "state": "Review: The food was cold and the waiter ignored us for 40 minutes.",
+     "question": {"type": "score", "instructions": "How positive is this review?",
+                  "criteria": ["very negative", "negative", "neutral", "positive", "very positive"]}},
+    {"id": "q2", "state": "Which part of a plant produces food?",
+     "questions": [{"kind": "choice", "question": "Which option is correct?", "options": ["stem", "leaf", "flower", "root"]}]}]}
+r = rt.invoke_endpoint(EndpointName="decision-qwen35-2b", ContentType="application/json",   # or decision-gemma4-31b
+                       Body=json.dumps(body))
+for p in json.loads(r["Body"].read())["predictions"]:
+    print(p["id"], p["answer"], dict(zip(p["keys"], [round(x, 3) for x in p["probs"]])))
+```
+
+**Request and response** (one item, a list, or `{"instances": [...]}`; a malformed request gets HTTP 400, a `ModelError` through SageMaker):
+
 ```json
-POST /invocations
 {"instances": [{"id": "t1", "state": {"ticket": "My card was charged twice for the same order #4411.", "customer_tier": "gold"},
                 "question": {"type": "choice", "instructions": "Which team should handle this ticket?",
                              "criteria": {"billing": "payments, refunds, charges", "shipping": "delivery and tracking",
