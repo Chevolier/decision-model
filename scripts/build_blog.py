@@ -6,10 +6,12 @@ Writes <out>/gemma4_31b_decision_model_blog.docx and the figures it embeds (<out
 the AWS China blog (aws.amazon.com/cn/blogs/china): 摘要, 目录, numbered sections, figure captions "[图 N：...]",
 总结, 参考资料, the China-region disclaimer and 本篇作者.
 
-The numbers come from README.md, docs/evaluation.md, docs/sagemaker.md and docs/trn2_deployment.md. Fill DECISIONPIVOT
+The numbers come from README.md, docs/evaluation.md, docs/sagemaker.md, docs/trn2_deployment.md and docs/speed.md; the
+speed tables and figure 4 are read from results/speed/ (Trainium2 from neuron/results/ until results/speed/trn2/ exists). Fill DECISIONPIVOT
 once the DecisionPivot run is scored.
 """
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib
@@ -24,6 +26,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
+REPO = Path(__file__).resolve().parents[1]
 ZH_FONT_FILE = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
 NAVY, ORANGE, BLUE, TEAL, GREY, GREEN = "#232F3E", "#FF9900", "#007DBC", "#00A0C8", "#7F8C8D", "#1D8900"
 
@@ -49,28 +52,28 @@ python3 -I scripts/make_jeff_val.py \\
     --out data/val/DecisionBank-heldout    # 3,884 条验证集
 python3 scripts/jeff_to_swift.py --out data/jeff_swift --train_only
 aws s3 cp --recursive data/jeff_swift $B/data/jeff_swift/
-aws s3 sync ~/models/Qwen3.5-2B $B/models/Qwen3.5-2B/
+aws s3 sync ~/models/gemma-4-31B-it $B/models/gemma-4-31B-it/   # 基座模型，62 GB
 DOCKER="sudo docker" sagemaker/build_and_push.sh v3   # → ECR 镜像"""
 
 TRAIN_CMD = r"""python sagemaker/submit_training_job.py \
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
-    --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/Qwen3.5-2B/" \
+    --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/gemma-4-31B-it/" \
     --data-s3  "s3://sagemaker-{region}-{account}/decision-model/data/jeff_swift/" \
-    --instance-type us-east-1/ml.p5.48xlarge:16,us-east-1/ml.p4de.24xlarge:16 \
-    --race --job-name decision-qwen35-2b -- --group_by_length true"""
+    --instance-type us-east-1/ml.p5.48xlarge:4,us-east-1/ml.p4de.24xlarge:4 \
+    --race --job-name decision-gemma4-31b \
+    -- --group_by_length true --max_steps 1500 --warmup_steps 250 \
+    --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' \
+    --learning_rate 2e-5 --loss_type scoring \
+    --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'"""
 
-GEMMA_ARGS = r"""-- --group_by_length true --max_steps 1500 --warmup_steps 250 \
-   --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' \
-   --learning_rate 2e-5 --loss_type scoring \
-   --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'"""
-
-DEPLOY_CMD = r"""python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
+DEPLOY_CMD = r"""python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 \
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
     --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ \
-    --base-model-s3 $B/models/Qwen3.5-2B/ --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
-python sagemaker/test_endpoint.py --endpoint decision-qwen35-2b --region us-east-1 \
+    --base-model-s3 $B/models/gemma-4-31B-it/ \
+    --instance-type <单块 80 GB 及以上 GPU 的 ml 实例> --max-batch-size 2
+python sagemaker/test_endpoint.py --endpoint decision-gemma4-31b --region us-east-1 \
     --val-file data/jeff_swift/val.jsonl --n 512
-python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete"""
+python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --delete   # 端点按小时计费"""
 
 TRN2_CMD = r"""VENV=/opt/aws_neuronx_venv_pytorch_inference_vllm_0_32_0_1_3_0     # Neuron DLAMI 自带
 sudo $VENV/bin/pip install --no-deps --no-build-isolation -e neuron/gemma4   # Gemma 4 的 vLLM Neuron 模型
@@ -80,6 +83,16 @@ neuron/serve_gemma4_decision.sh ~/models/gemma4-31b-decision          # TP=4，O
 $VENV/bin/python neuron/decision_client.py --model ~/models/gemma4-31b-decision \
     --head ~/models/gemma4-31b-decision/scoring_head.json --out outputs/neuron/od
 $VENV/bin/python neuron/bench_decision.py --model ~/models/gemma4-31b-decision --out outputs/neuron/bench"""
+
+GPU_CMD = r"""N=/opt/dlami/nvme        # 本地 NVMe；先用 merge_lora.py 把 LoRA 合并进基座权重（与 Trainium2 相同）
+docker run -d --name vllm_dec --gpus device=0 --ipc=host --network host -v $N:$N \
+    vllm/vllm-openai:v0.32.0 --model $N/models/gemma4-31b-decision --served-model-name decision \
+    --port 8000 --dtype bfloat16 --max-model-len 4096 --max-logprobs 64 \
+    --logprobs-mode raw_logprobs --enable-prefix-caching \
+    --limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}'      # 每块 GPU 一个服务、一个端口
+python3 -I neuron/bench_decision.py --model $N/models/gemma4-31b-decision --out results/speed/h100
+python3 -I neuron/stress_decision.py --model $N/models/gemma4-31b-decision --out results/speed/h100 \
+    --concurrency 1,2,4,8,16,32,64,128,256,512 --tokens 512"""
 
 
 # ---------------------------------------------------------------------------------------------------- figures
@@ -152,11 +165,10 @@ def fig_leaderboard(path):
 
 
 def fig_latency(path):
-    """Latency of one decision against prompt length: Trainium2 (two bucket settings) and one H100."""
+    """Latency of one decision against prompt length on Trainium2, with two bucket settings."""
     tokens = [128, 256, 512, 1024, 2048, 4000]
     series = [("Trainium2，预填充桶 128…2048（默认）", [166, 194, 260, 393, 699, 1392], ORANGE, "o"),
-              ("Trainium2，仅 512 一个桶", [263, 259, 258, 516, 1026, 2045], BLUE, "s"),
-              ("H100 80 GB（SageMaker 服务端引擎）", [165, 165, 167, 262, 536, 1116], GREEN, "^")]
+              ("Trainium2，仅 512 一个桶", [263, 259, 258, 516, 1026, 2045], BLUE, "s")]
     fig, ax = plt.subplots(figsize=(8, 4.2), dpi=200)
     for name, ms, color, marker in series:
         ax.plot(tokens, ms, color=color, lw=2, marker=marker, ms=6, label=name)
@@ -168,6 +180,66 @@ def fig_latency(path):
     for s_ in ("top", "right"):
         ax.spines[s_].set_visible(False)
     ax.grid(axis="y", alpha=0.3)
+    fig.savefig(path, bbox_inches="tight"); plt.close(fig)
+
+
+# Speed per chip (docs/speed.md): one full model per chip, vLLM 0.32.0 on the GPUs, vLLM Neuron on Trainium2. The
+# Trainium2 entry is the existing measurement (no stress test yet); replace it when results/speed/trn2/ exists.
+CHIPS = [("H100", "h100", BLUE, "o"), ("H200", "h200", NAVY, "s"), ("RTX Pro 6000", "rtxpro6000", GREEN, "^"),
+         ("Trainium2", "trn2", ORANGE, "D")]
+# instance, USD per hour, chips per instance, how it is bought (EC2 Linux prices, docs/speed.md#cost-per-million-decisions)
+PRICES = {"H100": [("p5.48xlarge（8 块 H100）", 55.04, 8, "按需"), ("p5.48xlarge（8 块 H100）", 47.76, 8, "Capacity Block，us-east-2")],
+          "H200": [("p5en.48xlarge（8 块 H200）", 63.296, 8, "按需")],
+          "RTX Pro 6000": [("g7e.4xlarge（1 块 RTX Pro 6000）", 3.99816, 1, "按需")],
+          "Trainium2": [("trn2.3xlarge（1 颗 Trainium2）", 2.235, 1, "Capacity Block，sa-east-1")]}
+
+
+def speed_runs():
+    """{chip: {"bench": bench.json, "stress": stress.json or None}} from results/speed (neuron/results for Trainium2)."""
+    out = {}
+    for label, key, _, _ in CHIPS:
+        d = REPO / "results" / "speed" / key
+        bench = d / "bench.json" if (d / "bench.json").exists() else REPO / "neuron/results/bench_buckets_128-2048.json"
+        stress = d / "stress.json"
+        out[label] = {"bench": json.loads(bench.read_text()),
+                      "stress": json.loads(stress.read_text()) if stress.exists() else None}
+    return out
+
+
+def fig_chips(path):
+    runs = speed_runs()
+    fig, (ln, tp, lat) = plt.subplots(1, 3, figsize=(15, 4.4), dpi=200)
+    for label, _, color, marker in CHIPS:
+        r = runs[label]
+        rows = r["bench"]["length_sweep"]
+        ln.plot([w["prompt_tokens"] for w in rows], [1000 * w["latency_p50_s"] for w in rows], color=color, lw=2,
+                marker=marker, ms=5, label=label)
+        rows, ls, src = ((r["stress"]["levels"], "-", "512 token 随机提示词") if r["stress"]
+                         else (r["bench"]["concurrency_sweep"], "--", "OpenDecisions 提示词，现有结果"))
+        x = [w["concurrency"] for w in rows]
+        t = [w["prompt_tokens_per_s"] for w in rows]
+        tp.plot(x, t, color=color, lw=2, ls=ls, marker=marker, ms=5, label=f"{label}（{src}）")
+        tp.text(x[-1] * 1.25, t[-1], f"{max(t):,.0f}", va="center", fontsize=8.5, color="#333")
+        lat.plot(x, [1000 * w["latency_p50_s"] for w in rows], color=color, lw=2, ls=ls, marker=marker, ms=5, label=label)
+    for ax, xl, yl, title in ((ln, "提示词长度（token）", "单次决策延迟 p50", "一次一个请求"),
+                              (tp, "并发请求数", "每秒处理的提示词 token", "吞吐（一块芯片）"),
+                              (lat, "并发请求数", "每个请求的延迟 p50", "负载下的延迟")):
+        ax.set_xscale("log", base=2)
+        ax.set_xlabel(xl); ax.set_ylabel(yl); ax.set_title(title, loc="left", fontsize=11)
+        for s_ in ("top", "right"):
+            ax.spines[s_].set_visible(False)
+        ax.grid(alpha=0.3)
+    ln.set_xticks([128, 256, 512, 1024, 2048, 4000]); ln.set_xticklabels(["128", "256", "512", "1024", "2048", "4000"])
+    for ax in (tp, lat):
+        ax.set_xticks([2 ** k for k in range(10)]); ax.set_xticklabels([str(2 ** k) for k in range(10)])
+    ms = plt.FuncFormatter(lambda v, _: f"{v / 1000:g} s" if v >= 1000 else f"{v:g} ms")
+    for ax in (ln, lat):
+        ax.set_yscale("log"); ax.yaxis.set_major_formatter(ms)
+        ax.legend(fontsize=8.5, frameon=False)
+    tp.set_ylim(0, 12500); tp.set_xlim(right=1500)
+    tp.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    tp.legend(fontsize=8, frameon=False, loc="center", bbox_to_anchor=(0.5, 0.62))
+    fig.tight_layout()
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
 
@@ -232,10 +304,12 @@ def shade(element, hex_fill):
     pr.append(shd)
 
 
-def code(doc, text):
-    for i, line in enumerate(text.strip("\n").split("\n")):
+def code(doc, text, lang):
+    """A shaded code block whose first line names the language (Bash, Python, JSON)."""
+    for i, line in enumerate([lang] + text.strip("\n").split("\n")):
         p = doc.add_paragraph()
-        set_font(p.add_run(line if line else " "), size=9, mono=True)
+        set_font(p.add_run(line if line else " "), size=9, mono=True, bold=True if i == 0 else None,
+                 color="#5F6B7A" if i == 0 else None)
         p.paragraph_format.space_after = Pt(0)
         p.paragraph_format.space_before = Pt(4 if i == 0 else 0)
         p.paragraph_format.left_indent = Cm(0.3)
@@ -280,6 +354,70 @@ def _dp_cells():
     return f"**{d['core_acc']:.1f}** / {d['pair_acc']:.1f} / {d['auto_at_5']:.1f}", f"{d['reference']:.1f}"
 
 
+def speed_section(doc, figs):
+    runs = speed_runs()
+    heading(doc, "6. 推理速度与成本：每块芯片一个模型", 1)
+    para(doc, "一次决策只是一次预填充加一个输出 token，所以我们在每块芯片上放一个完整的模型（不跨芯片切分），用同一个客户端比较四种芯片："
+              "H100 80 GB（p5.48xlarge 的一块 GPU）、H200 141 GB（p5en.48xlarge 的一块 GPU）、RTX PRO 6000 Blackwell 96 GB（g7e.4xlarge）"
+              "和 Trainium2（trn2.3xlarge，一颗芯片；模型在芯片内的 4 个逻辑核上 TP=4）。模型都是合并 LoRA 后的第 800 步检查点（bf16）。")
+    heading(doc, "6.1 测试方法", 2)
+    para(doc, "GPU 上用 vLLM 0.32.0 的官方镜像，每块 GPU 起一个服务；客户端与 Trainium2 完全相同：通过 `/v1/completions` 直接发送 token id，"
+              "`max_tokens=1`，返回前 64 个对数概率，由客户端套用字母读出头：")
+    code(doc, GPU_CMD, "Bash")
+    bullet(doc, "**`bench_decision.py`：**(1) 一次一个请求，提示词是 `<bos>` 加随机 token id、长度恰好为 N，每个请求都是新的 id，前缀缓存不会命中；"
+                "(2) OpenDecisions 提示词在并发 1、2、4、8 下的吞吐，每档 200 题。")
+    bullet(doc, "**`stress_decision.py`（压力测试）：**512 token 的随机 token 提示词，并发从 1 翻倍到 512；每档有这么多个客户端背靠背地发请求，"
+                "共 max(200, 8 × 并发) 个请求。")
+    bullet(doc, "**精度：**合并后的检查点在一块 H200 上经 vLLM 服务，OpenDecisions 为 87.7（T = 1），与未合并的 ms-swift 离线评测（87.68）一致；"
+                "拟合温度后为 88.4，与 3.3 节的 88.9 之差属于不同 GPU 之间的数值噪声。")
+    para(doc, "说明：Trainium2 的数据是 5.3 节的现有结果（OpenDecisions 提示词，并发 1–8），压力测试尚未在 Trainium2 上运行，"
+              "`stress_decision.py` 可以直接对 vLLM Neuron 服务运行，结果出来后替换本节中 Trainium2 的数据。", size=10, color="#5F6B7A")
+    heading(doc, "6.2 延迟与吞吐", 2)
+    figure(doc, figs / "fig4_chips.png", "图 4：每块芯片一个模型：延迟随提示词长度、吞吐与延迟随并发的变化（GPU 为压力测试，Trainium2 为现有结果，虚线）",
+           width_cm=16.5)
+    lengths = [w["prompt_tokens"] for w in runs["H100"]["bench"]["length_sweep"]]
+    table(doc, [["提示词 token"] + [f"{n:,}" for n in lengths]] +
+          [[label] + [f"{1000 * w['latency_p50_s']:,.0f} ms" for w in runs[label]["bench"]["length_sweep"]] for label, *_ in CHIPS],
+          widths=[3.4] + [2.1] * len(lengths), size=9)
+    para(doc, "[表：单次决策延迟 p50（一次一个请求，随机 token id）]", size=9.5, color="#5F6B7A", align=WD_ALIGN_PARAGRAPH.CENTER)
+    rows = [["并发数"] + [label for label, *_ in CHIPS]]
+    for c in (1, 2, 4, 8):
+        rows.append([str(c)] + [next(f"{w['questions_per_s']:.2f}（{1000 * w['latency_p50_s']:,.0f} / {1000 * w['latency_p99_s']:,.0f} ms）"
+                                     for w in runs[label]["bench"]["concurrency_sweep"] if w["concurrency"] == c) for label, *_ in CHIPS])
+    table(doc, rows, widths=[1.8, 3.6, 3.6, 3.6, 3.6], size=9)
+    para(doc, "[表：OpenDecisions 提示词上的吞吐：题/秒（延迟 p50 / p99）；提示词平均约 425 token]", size=9.5, color="#5F6B7A",
+         align=WD_ALIGN_PARAGRAPH.CENTER)
+    stressed = [label for label, *_ in CHIPS if runs[label]["stress"]]
+    rows = [["并发数"] + stressed]
+    for c in (1, 4, 16, 64, 256, 512):
+        rows.append([str(c)] + [next(f"{w['prompt_tokens_per_s']:,.0f} token/秒，{w['questions_per_s']:.1f} 题/秒（p50 {1000 * w['latency_p50_s']:,.0f} ms）"
+                                     for w in runs[label]["stress"]["levels"] if w["concurrency"] == c) for label in stressed])
+    table(doc, rows, widths=[1.8] + [(16.4 - 1.8) / len(stressed)] * len(stressed), size=8.5)
+    para(doc, "[表：压力测试（512 token 随机提示词）；完整数据见代码仓库 docs/speed.md]", size=9.5, color="#5F6B7A",
+         align=WD_ALIGN_PARAGRAPH.CENTER)
+    bullet(doc, "**决策受算力限制：**一次决策只有预填充、没有解码，所以算力相同的 H100 和 H200 一样快（约 1.0–1.06 万 token/秒），"
+                "H200 更大更快的显存在这里用不上；RTX Pro 6000 约为它们的 55%，一颗 Trainium2 约为 15%。")
+    bullet(doc, "**GPU 很早就饱和：**并发 8–16 时吞吐已到平台，再增加并发只会排队：并发每翻一倍延迟翻一倍，吞吐不变。"
+                "建议每块 GPU 保持 4–8 的并发（H100/H200 上 OpenDecisions 提示词的 p99 低于 0.5 秒），用更多副本横向扩展。")
+    bullet(doc, "**一卡一模型线性扩展：**在 p5en.48xlarge 上 8 块 GPU 各起一个服务、同时以并发 8 处理 OpenDecisions 提示词，"
+                "每块 GPU 保持单卡速度（25.4–26.2 题/秒），合计 205.7 题/秒，约每小时 74 万次决策。")
+    heading(doc, "6.3 成本：每百万次决策", 2)
+    para(doc, "按 OpenDecisions 提示词上测得的最高吞吐和 Amazon EC2 的 Linux 价格折算。按需价格取自 2026 年 12 月 9 日与 11 日读取的公开价目表"
+              "（us-east-1 与 us-east-2 相同）；Trn2 实例通过 EC2 Capacity Blocks for ML 购买，没有按需价格，Capacity Block 价格为 2026 年 12 月 10 日"
+              "查询到的 24 小时报价，会随时间和时长变化：")
+    rows = [["芯片", "实例", "购买方式", "每小时价格", "每块芯片", "每块芯片每小时题数", "每百万次决策"]]
+    for label, *_ in CHIPS:
+        q = max(w["questions_per_s"] for w in runs[label]["bench"]["concurrency_sweep"])
+        for inst, usd, n, how in PRICES[label]:
+            rows.append([label, inst, how, f"${usd:,.2f}", f"${usd / n:.2f}", f"{q * 3600:,.0f}", f"**${usd / n / (q * 3600) * 1e6:,.0f}**"])
+    table(doc, rows, widths=[2.2, 3.6, 2.8, 1.9, 1.7, 2.2, 2.0], size=8.5)
+    bullet(doc, "**三种 GPU 的成本接近（按需 $76–85）：**H100 与 H200 一样快、价格更低，所以最便宜；RTX Pro 6000 每小时最便宜，但慢约一半。"
+                "g7e.2xlarge（同样一块 RTX Pro 6000，8 个 vCPU、64 GiB 内存）每小时 $3.36，若速度相同约为每百万次 $68，但未实测。")
+    bullet(doc, "**Trainium2 目前约贵一倍：**芯片每小时价格是这些 GPU 的 1/1.8–1/3.5，但当前 vLLM Neuron 下速度只有它们的 1/3.8–1/7。"
+                "5.3 节中的提升方向（适配 Gemma 4 头维度的注意力内核、把多个决策打包进一个预填充段、FP8 权重）会直接改变这个结论。")
+    bullet(doc, "以上是 EC2 实例价格；SageMaker 实时端点的 ml.* 实例另行计价，且第 4 节的服务端引擎在同一块 H100 上比 vLLM 慢约 4 倍。")
+
+
 def build(out: Path):
     out.mkdir(parents=True, exist_ok=True)
     figs = out / "figures"; figs.mkdir(exist_ok=True)
@@ -289,7 +427,8 @@ def build(out: Path):
     fig_readout(figs / "fig1_readout.png")
     fig_pipeline(figs / "fig2_pipeline.png")
     fig_latency(figs / "fig3_latency.png")
-    fig_leaderboard(figs / "fig4_leaderboard.png")
+    fig_chips(figs / "fig4_chips.png")
+    fig_leaderboard(figs / "fig5_leaderboard.png")
     dp_core, dp_ref = _dp_cells()
 
     doc = Document()
@@ -305,11 +444,12 @@ def build(out: Path):
               "如何用 SageMaker 实时端点或 AWS Trainium2（Amazon EC2 trn2.3xlarge + vLLM Neuron）部署它，"
               "以及它在 OpenDecisions、JevBench 公开集和 DecisionPivot 三个基准上的表现。我们最好的模型基于 Gemma-4-31B-it，"
               "在 OpenDecisions 上 Capability 为 88.9（训练后拟合温度；不拟合时为 87.7），与 Jeff-1.1-Large（89.0）接近，DecisionPivot 参考赛道 56.8；"
-              "在一块 Trainium2 芯片上，单次决策在 512 个 token 的提示下约 260 ms，每小时可处理约 1.3 万道 OpenDecisions 规模的题目；一块 H100 上分别为 167 ms 和约 2.3 万道；按实例价格折算，Trainium2 每百万次决策约 $173，H100 为 $253–295。")
+              "我们用同一个客户端、每块芯片一个完整模型，比较了 H100、H200、RTX Pro 6000 和 Trainium2：512 个 token 的提示下单次决策分别为 57、56、103 和 260 ms，"
+              "每块芯片每秒处理 25.3、25.8、13.8 和 3.6 道 OpenDecisions 题目；按 EC2 价格折算，每百万次决策三种 GPU 为 $76–85，Trainium2 为 $170。")
 
     para(doc, "**目录**", size=11)
     for i, s_ in enumerate(["Jev 式决策模型简介", "方案架构", "在 SageMaker 上训练", "部署到 SageMaker 实时端点",
-                            "部署到 AWS Trainium2：速度与成本", "基准测试结果", "总结", "参考资料"], 1):
+                            "部署到 AWS Trainium2", "推理速度与成本：每块芯片一个模型", "基准测试结果", "总结", "参考资料"], 1):
         para(doc, f"{i:02d}  {s_}", size=10.5, space_after=1)
 
     para(doc, "**相关产品：**Amazon SageMaker AI — 托管的模型训练与实时推理；AWS Trainium — 面向生成式 AI 的自研加速芯片"
@@ -324,7 +464,7 @@ def build(out: Path):
     bullet(doc, "**noul**（是/否）：输出 P(是)；")
     bullet(doc, "**score**：在有序量表（例如“非常负面”到“非常正面”）上给出每一档的概率。")
     para(doc, "下面是一个请求和返回的例子（与本文 SageMaker 端点的接口一致）：")
-    code(doc, EXAMPLE_JSON)
+    code(doc, EXAMPLE_JSON, "JSON")
     para(doc, "Geuter 等人在论文 *Releasing the Inner Jev* 中给出了一个简单的开源做法（Jeff 系列模型）：把每个选项写在一个字母后面，"
               "让模型读完提示词后，只看最后一个位置上各字母的 logits，加上一个可训练的偏置，再除以按题型拟合的温度，经 softmax 得到选项概率。"
               "整个决策是一次前向、不需要生成，所以延迟低、输出天然是概率，并且可以通过温度校准，让“说 80% 的事情大约 80% 会发生”。")
@@ -347,13 +487,15 @@ def build(out: Path):
     heading(doc, "3.1 准备数据、模型与镜像", 2)
     para(doc, "SageMaker 只读取本区域的 S3，所以数据和基座模型需要在每个要使用的区域各放一份。镜像约 45 GB；"
               "`build_and_push.sh` 先推送 OCI 格式，再改写成端点能接受的 Docker v2 格式：")
-    code(doc, SETUP_CMDS)
+    code(doc, SETUP_CMDS, "Bash")
     heading(doc, "3.2 提交训练作业", 2)
     para(doc, "大 GPU 实例的容量常常是训练的第一道门槛。`submit_training_job.py` 的 `--race` 会把同一个作业同时提交到多个实例类型和区域，"
-              "第一个拿到容量开始运行的作业被保留，其余自动停止。`--instance-type` 中的 `:16` 表示每块 GPU 一次处理的题数，"
-              "梯度累积会保持每步 192 道题不变：")
-    code(doc, TRAIN_CMD)
-    para(doc, "训练配方（`--` 之后的参数直接传给 `swift sft`，可以覆盖下列默认值）：")
+              "第一个拿到容量开始运行的作业被保留，其余自动停止。`--instance-type` 中的 `:4` 表示每块 GPU 一次处理的题数"
+              "（80 GB 显存的 GPU 上 31B 模型为 4），梯度累积会保持每步 192 道题不变。`--` 之后是本文最佳模型的参数："
+              "Jeff 1.1 的学习率与调度（1500 步，学习率 2e-5，仅交叉熵，取第 800 步），并用 `--target_regex` 把 LoRA 限制在语言模型上"
+              "（Gemma 4 会连同视觉塔一起加载）：")
+    code(doc, TRAIN_CMD, "Bash")
+    para(doc, "训练配方的默认值如下；`--` 之后的参数直接传给 `swift sft`，覆盖这些默认值（上面的命令覆盖了步数、学习率、调度、损失和 LoRA 的目标层）：")
     table(doc, [["设置", "取值"],
                 ["读出", "字母读出（A–Z），字母偏置与 LoRA 一起训练"],
                 ["LoRA", "rank 32，alpha 64，all-linear"],
@@ -362,9 +504,6 @@ def build(out: Path):
                 ["长度", "最长 8192 token，`--group_by_length true` 按长度分组以减少填充"],
                 ["检查点", "每 100 步一个，训练中同步到 `$B/jobs/<job>/checkpoints/`；Spot 中断后自动续训"],
                 ["温度", "训练结束后在留出数据上按题型拟合（见 3.3 节）"]], widths=[3.5, 12.5])
-    para(doc, "训练 Gemma-4-31B-it 时，需要换成 Jeff 1.1 的学习率与调度，并把 LoRA 限制在语言模型上（Gemma 4 会连同视觉塔一起加载）。"
-              "下面是本文最佳模型使用的参数（仅交叉熵，取第 800 步），在 80 GB 显存的 GPU 上每块 GPU 一次处理 4 道题：")
-    code(doc, GEMMA_ARGS)
     heading(doc, "3.3 温度拟合", 2)
     para(doc, "字母 logits 先除以按题型拟合的温度 T 再做 softmax。温度只改变概率的置信程度，从不改变最可能的答案，所以只影响 Calibration。"
               "温度在训练之后、在留出数据上拟合，从不使用任何基准的数据：")
@@ -377,9 +516,8 @@ def build(out: Path):
               "SageMaker 端点和 Trainium2 客户端从检查点的 `scoring_head.json` 读取温度；本文最佳检查点（第 800 步）里存的是 T = 1，"
               "部署前需要把拟合的温度写进去。")
     heading(doc, "3.4 实测与经验", 2)
-    bullet(doc, "**参考作业：**Qwen3.5-2B 在 ml.p4de.24xlarge（8× A100 80 GB）上训练 800 步用时 39 分钟，验证集准确率从 0.646 提升到 0.834。")
-    bullet(doc, "**Gemma-4-31B-it：**本文的 31B 结果是用同一配方在 8× H200 的 GPU 实例上训练的，每步约 9.5 秒，一次 1500 步的训练加评测约 5.5 小时；"
-                "在 SageMaker 训练作业中目前只完整跑过 Qwen3.5-2B。")
+    bullet(doc, "**训练时间：**本文的 31B 结果是用同一配方在 8× H200 的 GPU 实例上、以同一个镜像训练的，每步约 9.5 秒，一次 1500 步的训练加评测约 5.5 小时；"
+                "31B 模型尚未以 SageMaker 训练作业完整跑完一次。")
     bullet(doc, "**配额与容量：**Service Quotas 控制台显示有配额并不代表 `CreateTrainingJob` 会接受，提交是最可靠的检验，被拒绝的提交不产生费用。"
                 "被接受也不代表有容量：我们的竞速中 p4de 在 4 分钟内开始运行，其他类型等待超过 20 分钟。稳定获得 H100/H200 容量需要提升配额或使用训练计划。")
     bullet(doc, "**监控：**`aws logs tail /aws/sagemaker/TrainingJobs --log-stream-name-prefix <job> --follow`；第一步约 160 秒（内核编译）。")
@@ -389,21 +527,24 @@ def build(out: Path):
     heading(doc, "4. 部署到 SageMaker 实时端点", 1)
     para(doc, "`deploy_endpoint.py` 把基座模型和 LoRA 检查点组装到 S3，创建模型、端点配置和端点；端点已存在时原地更新、不中断服务；"
               "遇到容量不足时自动尝试下一个实例类型。创建端点需要 8–25 分钟，主要花在拉取镜像上。端点按小时计费，测试完记得删除：")
-    code(doc, DEPLOY_CMD)
+    code(doc, DEPLOY_CMD, "Bash")
     para(doc, "推理服务是一个 FastAPI 程序（`GET /ping`、`POST /invocations`，端口 8080）。它用 ms-swift 的 TransformersEngine 加载基座和 LoRA，"
               "从检查点读取提示词模板和读出头，预热完成后 `/ping` 才返回健康。请求可以是一道题、一个列表或 `{\"instances\": [...]}`，"
               "每道题返回选项名 `keys`、校准后的概率 `probs` 和最可能的答案 `answer`（见第 1 节的例子）；格式错误返回 HTTP 400。")
-    table(doc, [["指标（Qwen3.5-2B，checkpoint-800，1 台 ml.g6e.xlarge）", "实测"],
-                ["单道题延迟（中位数）", "95 ms"],
-                ["16 道题一批（中位数）", "1.4 s，约 9 道题/秒"],
-                ["验证集 512 道题准确率", "0.820，与离线评测一致"]], widths=[10, 6])
-    para(doc, "服务把模型加载在一块 GPU 上。Gemma-4-31B-it 的 bf16 权重有 62 GB，需要 80 GB 及以上显存的单卡，目前尚未在 SageMaker 端点上部署；"
-              "在多卡实例上，ms-swift 会把模型自动切分到多块 GPU（`device_map=auto`），这条路径目前会在读出头的前向中触发 accelerate 的递归错误。"
-              "因此 31B 模型需要服务端只看到一块 80 GB 及以上的 GPU：服务端的推理引擎在一块 H100 上以批大小 2 运行时占用约 64 GB 显存"
-              "（速度见 5.4 节），但尚未以这种方式创建过端点。另一种选择是下一节的 Trainium2 方案。")
+    para(doc, "Gemma-4-31B-it 的 bf16 权重有 62 GB，需要 80 GB 及以上显存的单卡，所以上面的命令用 `--max-batch-size 2`。"
+              "目前尚未以 31B 模型创建过 SageMaker 端点：在多卡实例上，ms-swift 会把模型自动切分到多块 GPU（`device_map=auto`），"
+              "这条路径目前会在读出头的前向中触发 accelerate 的递归错误，因此服务端需要只看到一块 80 GB 及以上的 GPU。"
+              "我们在一台 GPU 主机上用服务端同样的引擎和代码（ms-swift TransformersEngine，bf16，LoRA 不合并，`scripts/bench_decision_gpu.py`）测了一块 H100：")
+    table(doc, [["指标（Gemma-4-31B-it，checkpoint-800，一块 H100 80 GB）", "实测"],
+                ["单次决策延迟（512 token 以内，p50）", "约 165 ms"],
+                ["单次决策延迟（2,048 token，p50）", "536 ms"],
+                ["OpenDecisions 提示词吞吐（批大小 2，最好）", "6.5 题/秒，显存峰值 64 GB"],
+                ["批大小 16", "显存不足"]], widths=[10, 6])
+    para(doc, "这个引擎把一个批次补齐到其中最长的提示词，并且每次决策有约 165 ms 的固定开销；同一块 H100 上用 vLLM 服务合并后的模型快约 4 倍（见第 6 节）。"
+              "需要更高吞吐时，可以用第 6 节的 vLLM 方式在 GPU 上部署，或者用下一节的 Trainium2 方案。")
 
     # 5 ------------------------------------------------------------------------------------------------------------
-    heading(doc, "5. 部署到 AWS Trainium2：速度与成本", 1)
+    heading(doc, "5. 部署到 AWS Trainium2", 1)
     heading(doc, "5.1 部署方式", 2)
     para(doc, "我们把 Gemma-4-31B-it 部署在一台 trn2.3xlarge 上（1 颗 Trainium2 芯片，LNC=2 时 4 个逻辑 NeuronCore，96 GB HBM，TP=4）。"
               "一次决策只是一次预填充加一个输出 token：服务端（vLLM Neuron，OpenAI 兼容接口）以 `max_tokens=1` 返回下一个 token 的前 64 个对数概率，"
@@ -411,7 +552,7 @@ def build(out: Path):
               "客户端直接发送 token id，服务端不重新分词，保证提示词与训练时逐 token 相同。")
     para(doc, "vLLM Neuron 对这个模型没有 LoRA 路径，所以先用 `merge_lora.py` 把 LoRA 合并进基座权重（float32 计算 W + (α/r)·B·A，以 bf16 分片存储，"
               "并复制 `scoring_head.json`）：")
-    code(doc, TRN2_CMD)
+    code(doc, TRN2_CMD, "Bash")
     para(doc, "首次启动需要编译计算图，默认的 5 个预填充桶（128、256、512、1024、2048）约 640 秒；之后的启动复用 `~/.cache/vllm/neuron` 中的编译缓存。")
     heading(doc, "5.2 精度：与 GPU 一致", 2)
     table(doc, [["OpenDecisions 全集（2,352 题），基座模型零样本", "Capability", "Intelligence", "Calibration"],
@@ -420,7 +561,7 @@ def build(out: Path):
     para(doc, "与 CPU 上的 Hugging Face 前向逐题对比 60 道题：56 道的选项概率总变差距离（TVD）小于 1e-3，最大字母对数概率差的中位数为 1.2e-7；"
               "只有 1 道处于 bf16 精度边界的打分题答案不同。")
     heading(doc, "5.3 推理速度", 2)
-    figure(doc, figs / "fig3_latency.png", "图 3：单次决策延迟随提示词长度的变化（一次一个请求，p50；H100 的数据见 5.4 节）", width_cm=14)
+    figure(doc, figs / "fig3_latency.png", "图 3：Trainium2 上单次决策延迟随提示词长度的变化（一次一个请求，p50）", width_cm=14)
     table(doc, [["并发数", "题/秒", "token/秒", "延迟 p50 / p99"],
                 ["1", "3.48", "1,496", "259 / 700 ms"],
                 ["2", "3.60", "1,497", "514 / 1,088 ms"],
@@ -435,49 +576,13 @@ def build(out: Path):
     bullet(doc, "**容量：**一台 trn2.3xlarge 每小时约可处理 1.3 万道 OpenDecisions 规模的题目。")
     bullet(doc, "**提升空间：**512 token 用时 260 ms 约为芯片 bf16 峰值的 20%。Gemma 4 的注意力头维度（256 和 512）超出当前 NKI 注意力内核支持的 128，"
                 "注意力走的是 PyTorch 实现；FP8 权重、把多个短决策打包进一个预填充段，都是后续可以提速的方向。")
-    para(doc, "说明：以上精度和速度都是用基座模型（零样本读出头）测得的。速度与是否微调无关；LoRA 合并脚本目前只在合成权重上做过单元测试，"
-              "部署训练好的检查点前，建议先在 GPU 上对比几道题的预测。")
-    heading(doc, "5.4 对比：H100 GPU 上的推理速度", 2)
-    para(doc, "作为对比，我们在一台 p5 实例（8× H100 80 GB）上，用 SageMaker 端点同样的推理引擎和代码（ms-swift TransformersEngine，bf16，"
-              "LoRA 不合并，训练好的读出头）测了同样两项（`scripts/bench_decision_gpu.py`，第 800 步检查点）。GPU 服务端一次执行一个批次，"
-              "所以用批大小代替并发数。计时包含提示词编码和主机上的读出头，与一次真实请求一致。")
-    table(doc, [["提示词 token", "128", "256", "512", "1,024", "2,048", "4,000"],
-                ["一块 H100", "165 ms", "165 ms", "167 ms", "262 ms", "536 ms", "1,116 ms"],
-                ["一颗 Trainium2（默认桶）", "166 ms", "194 ms", "260 ms", "393 ms", "699 ms", "1,392 ms"]],
-          widths=[4, 2, 2, 2, 2, 2, 2.2])
-    table(doc, [["批大小（H100）", "题/秒", "token/秒", "延迟 p50 / p99", "显存峰值"],
-                ["1", "5.48", "2,357", "168 / 315 ms", "63.8 GB"],
-                ["2", "**6.47**", "2,693", "271 / 661 ms", "63.8 GB"],
-                ["4", "5.85", "2,467", "743 / 1,132 ms", "64.8 GB"],
-                ["8", "5.57", "2,346", "1,363 / 2,232 ms", "70.7 GB"],
-                ["16", "显存不足", "", "", ""]], widths=[3, 2.5, 2.5, 4, 3])
-    para(doc, "[表：H100 上 OpenDecisions 提示词的吞吐（每个批大小 200 题，按到达顺序，不按长度分组）]", size=9.5, color="#5F6B7A",
-         align=WD_ALIGN_PARAGRAPH.CENTER)
-    bullet(doc, "**512 token 以内每次决策约 165 ms 的固定开销**，更长的提示词以每秒约 3,600–3,900 token 预填充。")
-    bullet(doc, "**批处理几乎不提升吞吐：**一个批次要补齐到其中最长的提示词，而 OpenDecisions 的提示词长短差别很大。批大小 2 最好；"
-                "批大小 16 在 80 GB 显存里放不下，所以 31B 模型的端点应设置 `MAX_BATCH_SIZE=2`。")
-    bullet(doc, "**整台实例：**8 块 GPU 各跑一个副本、同时测量，批大小 1 时共 43.3 题/秒，批大小 2 时共 52.4 题/秒，"
-                "约每小时 19 万道 OpenDecisions 规模的题目；每块 GPU 的速度与单独运行时相同。")
-    bullet(doc, "**与 Trainium2 相比：**一块 H100 的单次决策延迟是一颗 Trainium2 芯片的 1.0–1.6 倍快，吞吐（6.5 对 3.6 题/秒）约 1.8 倍。")
-    heading(doc, "5.5 成本：每百万次决策", 2)
-    para(doc, "按实测吞吐和 Amazon EC2 的价格折算每百万道 OpenDecisions 规模题目的成本（Linux，美元）。按需价格取自 2026 年 12 月 9 日发布的公开价目表"
-              "（us-east-1 与 us-east-2 相同）；Trn2 实例目前通过 EC2 Capacity Blocks for ML 购买，没有按需价格，"
-              "Capacity Block 价格为 2026 年 12 月 10 日查询到的 24 小时报价，会随时间和时长变化：")
-    table(doc, [["实例", "购买方式", "每小时价格", "每块芯片 / GPU", "每小时题数", "每百万次决策"],
-                ["trn2.3xlarge（1 颗 Trainium2）", "Capacity Block，sa-east-1", "$2.24", "$2.24", "12,960", "**$173**"],
-                ["p5.4xlarge（1 块 H100）", "按需", "$6.88", "$6.88", "23,292", "$295"],
-                ["p5.48xlarge（8 块 H100）", "按需", "$55.04", "$6.88", "188,568", "$292"],
-                ["p5.48xlarge（8 块 H100）", "Capacity Block，us-east-2", "$47.76", "$5.97", "188,568", "$253"]],
-          widths=[3.8, 3.4, 2.2, 2.4, 2.4, 2.4], size=9)
-    bullet(doc, "**Trainium2 每次决策便宜约 30–40%：**H100 每块快 1.8 倍，但每小时价格是一颗 Trainium2 芯片的 2.7–3.1 倍。"
-                "trn2.48xlarge（16 颗芯片）在 us-east-2 的 Capacity Block 报价为每小时 $35.76，按芯片同样是 $2.24；"
-                "假设每颗芯片一个副本、速度与 trn2.3xlarge 相同（未实测），一台每小时约可处理 21 万道题。")
-    bullet(doc, "**延迟优先时选 H100：**512 token 以内 H100 约 165 ms，Trainium2 为 166–260 ms；长提示词上 H100 也快 1.2–1.5 倍。")
-    bullet(doc, "以上是 EC2 实例价格；SageMaker 实时端点的 ml.* 实例另行计价。Trainium2 的速度为基座模型（合并 LoRA 后的权重计算量相同），"
-                "H100 为训练好的检查点（LoRA 未合并）。")
+    para(doc, "说明：以上精度和速度都是用基座模型（零样本读出头）测得的，速度与是否微调无关。LoRA 合并脚本已经在真实检查点上验证："
+              "合并后的第 800 步检查点由 GPU 上的 vLLM 服务时，OpenDecisions 为 87.7（T = 1），与未合并的离线评测（87.68）一致（见第 6 节）；"
+              "合并后的检查点尚未在 Trainium2 上实测。")
+    speed_section(doc, figs)
 
-    # 6 ------------------------------------------------------------------------------------------------------------
-    heading(doc, "6. 基准测试结果", 1)
+    # 7 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "7. 基准测试结果", 1)
     para(doc, "最佳检查点：Gemma-4-31B-it + LoRA r32，Jeff 1.1 调度（1500 步，学习率 2e-5），只用交叉熵损失，第 800 步，`generic_decision_chat` 提示词。"
               "OpenDecisions 与 JevBench 为 8× H200 上的评测（11 月 1 日），DecisionPivot 为 8× H100 上的评测（12 月 10 日）；"
               "“拟合温度”使用 3.3 节的温度，“不拟合”即 T = 1：")
@@ -488,7 +593,7 @@ def build(out: Path):
                 ["DecisionPivot v1.1 核心赛道", "准确率 / 成对准确率 / auto_at_5", "", dp_core, "Perplexity Decider v1.1（27B）：83.4 / 70.1 / 72.3；StartLux-Decision v1.1 27B：71.7 / 46.3 / 41.8"],
                 ["DecisionPivot v1.1 参考赛道（35 个公开测试集）", "总分（7 层平均）", "", dp_ref + "（34/35 个任务）", "StartLux-Decision v1.1 27B 57.5；Perplexity Decider v1.1 57.1；Jev 1.13 55.2"]],
           widths=[3.2, 3.2, 3.0, 3.0, 4.0], size=9)
-    figure(doc, figs / "fig4_leaderboard.png", "图 4：OpenDecisions 排行榜（单次前向系统；本文为拟合温度后的 88.86）", width_cm=14)
+    figure(doc, figs / "fig5_leaderboard.png", "图 5：OpenDecisions 排行榜（单次前向系统；本文为拟合温度后的 88.86）", width_cm=14)
     bullet(doc, "**OpenDecisions 与 JevBench** 使用 OpenDecisions 官方 `score.py`（JevBench v1.6 的复现）。同一检查点 12 月在 8× H100 上复测为 "
                 "OpenDecisions 88.5（拟合温度）/ 87.5（不拟合）、JevBench 82.6 / 83.7，与首次评测的差别属于 GPU 之间的数值噪声。")
     bullet(doc, "**DecisionPivot** 有 48 个任务、41,904 道题：13 个带对照组（同一案例只改一处关键事实、答案随之翻转）的生成任务构成核心赛道，"
@@ -498,21 +603,21 @@ def build(out: Path):
                 "在核心赛道上，我们与 StartLux-Decision v1.1 27B 持平，但比 Perplexity Decider v1.1 低约 11 分（准确率）和 24 分（成对准确率）。")
     bullet(doc, "**温度的作用：**同一组温度让 OpenDecisions 的 Calibration 从 93.0 提升到 95.4，但让 JevBench 公开集从 87.9 略降到 87.3，"
                 "所以表中两种结果都列出。DecisionPivot 只用检查点自身的概率（T = 1）评测。")
-    bullet(doc, "**规模与噪声：**同一配方下 Qwen3.5-2B / 4B / 9B 在 OpenDecisions 上分别为 67.0 / 76.2 / 79.2（无温度）。"
-                "各项消融（RPS 项、读出头、字母偏置、随机种子）的差别都在 1–2 分以内，与不同种子之间的波动相当。")
-
-    # 7 ------------------------------------------------------------------------------------------------------------
-    heading(doc, "7. 总结", 1)
-    para(doc, "本文展示了在亚马逊云科技上构建 Jev 式决策模型的完整路径：")
-    numbered(doc, "**训练：**用 SageMaker 训练作业以 LoRA 微调开源模型，竞速提交解决 GPU 容量问题，检查点自动同步到 S3，中断后自动续训；", 1)
-    numbered(doc, "**部署：**中小模型直接部署为 SageMaker 实时端点（2B 模型单题 95 ms）；31B 模型合并 LoRA 后部署在一颗 Trainium2 芯片上，"
-                  "512 token 单次决策约 260 ms，精度与 GPU 一致；同一模型在一块 H100 上为 167 ms、6.5 题/秒，但每百万次决策 Trainium2 便宜约 30–40%；", 2)
-    numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 88.9（拟合温度后），"
-                  "与当前最好的开源决策模型 Jeff-1.1-Large（89.0）接近。", 3)
-    para(doc, "代码、文档与全部实验结果见本文代码仓库。")
+    bullet(doc, "**噪声：**各项消融（RPS 项、读出头、字母偏置、随机种子）的差别都在 1–2 分以内，与不同种子之间的波动相当。")
 
     # 8 ------------------------------------------------------------------------------------------------------------
-    heading(doc, "8. 参考资料", 1)
+    heading(doc, "8. 总结", 1)
+    para(doc, "本文展示了在亚马逊云科技上构建 Jev 式决策模型的完整路径：")
+    numbered(doc, "**训练：**用 SageMaker 训练作业以 LoRA 微调开源模型，竞速提交解决 GPU 容量问题，检查点自动同步到 S3，中断后自动续训；", 1)
+    numbered(doc, "**部署：**同一个检查点可以部署为 SageMaker 实时端点，也可以合并 LoRA 后用 vLLM 部署在 GPU 或 Trainium2 上，精度与离线评测一致；", 2)
+    numbered(doc, "**速度与成本：**一次决策只是一次预填充，受算力限制。每块芯片一个模型时，H100 与 H200 一样快（512 token 约 57 ms，每秒约 25 题），"
+                  "RTX Pro 6000 约为其 55%，Trainium2 约为 15%；每百万次决策三种 GPU 为 $76–85，Trainium2 为 $170；", 3)
+    numbered(doc, "**效果：**基于 Gemma-4-31B-it 的模型在 OpenDecisions 上达到 88.9（拟合温度后），"
+                  "与当前最好的开源决策模型 Jeff-1.1-Large（89.0）接近。", 4)
+    para(doc, "代码、文档与全部实验结果见本文代码仓库。")
+
+    # 9 ------------------------------------------------------------------------------------------------------------
+    heading(doc, "9. 参考资料", 1)
     for i, ref in enumerate(["Geuter, Cheng, Alvarez-Melis：Releasing the Inner Jev: A Simple Recipe for Open Decision Models（arXiv 2610.17205）",
                 "Hugging Face：jgeuter/OpenDecisions 数据集与 score.py",
                 "Hugging Face：startlux-models/DecisionPivot 数据集",
@@ -521,6 +626,7 @@ def build(out: Path):
                 "Google：Gemma-4-31B-it 模型",
                 "Amazon SageMaker AI 开发者指南：训练作业与实时推理",
                 "AWS Neuron 文档：vLLM on Neuron；Amazon EC2 Trn2 实例",
+                "vLLM：vllm-project/vllm（v0.32.0）",
                 "本文示例代码：【代码仓库链接待补充】"], 1):
         numbered(doc, ref, i)
 

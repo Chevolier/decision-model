@@ -23,7 +23,8 @@ venv/
 /checkpoints/
 /outputs/
 /output/
-/results/
+/results/*
+!/results/speed/
 /logs/
 /wandb/
 *.safetensors

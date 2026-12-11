@@ -45,6 +45,9 @@ $VENV/bin/python neuron/decision_client.py --model ~/models/gemma-4-31B-it --out
 
 # 5. the benchmark (latency against prompt length; throughput on OpenDecisions prompts against concurrency)
 $VENV/bin/python neuron/bench_decision.py --model ~/models/gemma-4-31B-it --out outputs/neuron/bench
+#    and the stress test of docs/speed.md (512-token random prompts, concurrency 1 to 512)
+$VENV/bin/python neuron/stress_decision.py --model ~/models/gemma-4-31B-it --out results/speed/trn2 \
+    --concurrency 1,2,4,8,16,32,64,128,256,512 --tokens 512
 
 # 6. accuracy against a Hugging Face forward on CPU (stop the server first: it needs the host memory)
 $VENV/bin/python neuron/check_against_hf.py --model ~/models/gemma-4-31B-it --run outputs/neuron/od_zeroshot --n 60
@@ -133,7 +136,7 @@ What sets these numbers:
   - Larger buckets process long prompts at up to ~2.9k tokens/s, against 2.0k with 512-token segments.
 - **Concurrency does not add throughput.** vLLM Neuron prefills one sequence at a time ("Neuron only supports chunking prefills with batch size 1"). A decision is only a prefill, so requests queue: latency grows linearly with concurrency and throughput stays at ~3.6 questions/s. Run at concurrency 1–2 for latency, or keep a short queue for throughput.
 - **Capacity.** One `trn2.3xlarge` decides about 13k OpenDecisions-sized questions per hour with the default buckets. Throughput scales with the number of instances.
-- **Against an H100.** The same measurements on one H100 80 GB with the SageMaker server's engine (trained LoRA not merged) give 165 ms up to 512 tokens, 262 ms at 1024, 536 ms at 2048 and 1116 ms at 4000, and 6.5 OpenDecisions questions/s at batch 2: 1.0–1.6× the Trainium2 chip per decision and 1.8× its throughput ([sagemaker.md](sagemaker.md#speed-of-gemma-4-31b-it-on-h100)).
+- **Against GPUs.** The same client and benchmark against vLLM 0.32.0 on one GPU (merged LoRA, one full model per GPU) give 57 ms at 512 tokens and 25.3 OpenDecisions questions/s on an H100, the same on an H200, and 103 ms and 13.8 questions/s on an RTX Pro 6000. One Trainium2 chip has about 15% of an H100's throughput and costs about twice as much per decision ($170 against $76–85 per million). Tables, the stress test and prices: [speed.md](speed.md).
 - **Why it isn't faster.** 260 ms for 512 tokens is about 20% of the chip's BF16 peak for a 31B model. Gemma 4's head dims (256 and 512) are above the 128 that the plugin's NKI attention kernels accept, so attention runs in PyTorch.
 
 ## Serving a trained checkpoint
@@ -153,7 +156,7 @@ $VENV/bin/python neuron/decision_client.py --model ~/models/gemma4-31b-decision 
 - keeps the base checkpoint's key names, matching the adapter's peft and ms-swift prefixes by the longest suffix;
 - copies the config, tokenizer and chat template, and the adapter's `scoring_head.json`.
 
-It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `tests/test_neuron_decision.py` checks it against the closed form on a synthetic checkpoint. It has not been run on a real `swift sft` checkpoint. On the first trained checkpoint, compare a few OpenDecisions predictions with `scripts/predict_swift_decision.py` on a GPU before relying on it. A `letter16` head also needs the grouping for choice questions with more than 16 options (`scripts/predict_decision_sets.py`), which `decision_client.py` does not do.
+It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `tests/test_neuron_decision.py` checks it against the closed form on a synthetic checkpoint. On a real checkpoint (`jeff_gemma4_31b_j11_ce/checkpoint-800`), the merged model served by vLLM on a GPU scores 87.7 on OpenDecisions at T = 1, the same as the ms-swift evaluation of the unmerged checkpoint (87.68) ([speed.md](speed.md#how-to-reproduce-on-a-gpu)). The merged checkpoint has not been served on Trainium2 yet. A `letter16` head also needs the grouping for choice questions with more than 16 options (`scripts/predict_decision_sets.py`), which `decision_client.py` does not do.
 
 ## Files
 
@@ -164,6 +167,7 @@ It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `t
 | `neuron/decision_neuron.py` | the `generic_decision_chat` prompt and the letter head on the host |
 | `neuron/decision_client.py` | async client for the server, and OpenDecisions predictions and scoring |
 | `neuron/bench_decision.py` | latency against prompt length, and throughput against concurrency |
+| `neuron/stress_decision.py` | stress test: random-token prompts, throughput and latency against concurrency (also used on GPUs) |
 | `neuron/check_against_hf.py` | letter log-probabilities compared with a Hugging Face forward on CPU |
 | `neuron/merge_lora.py` | merges a LoRA checkpoint into the base weights for serving |
 | `neuron/results/` | the measurements above (scores, benchmarks, the HF comparison) |
@@ -174,5 +178,6 @@ It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `t
 - **Weights.** BF16 only: the contrib model loads no FP8 checkpoints, and an FP8 KV cache does not work with prefix caching. FP8 weights would halve the weight memory and could allow TP=2 with two replicas per chip.
 - **Prefill batching.** Prefill runs one sequence at a time. Packing several short decisions into one prefill segment would raise throughput, but the plugin does not do it today.
 - **Buckets.** More bucket sizes (for example 384, near the median OpenDecisions prompt) would cut padding further, at the cost of more compilation.
-- **Trained checkpoints.** Merging and serving one is untested on real weights (see above).
+- **Trained checkpoints.** The merge is verified on a real checkpoint on GPU; serving a merged checkpoint on Trainium2 is not measured yet (see above).
+- **Stress test.** `neuron/stress_decision.py` (random-token prompts, concurrency 1 to 512) has been run on GPUs only ([speed.md](speed.md)); run it here and put the results in `results/speed/trn2/`.
 - **Text only.** The vision and audio towers are not served.

@@ -75,7 +75,7 @@ POST /invocations
 
 - The endpoint runs the same code as the offline evaluation, so it returns the same probabilities.
 - Measured with the Qwen3.5-2B checkpoint on one `ml.g6e.xlarge` (L40S): 95 ms per single question, about 9 questions/s in batches of 16.
-- Gemma-4-31B-it (62 GB of bf16 weights) fits on one 80 GB GPU with `--max-batch-size 2`. With the server's engine on one H100: 165 ms per decision up to 512 prompt tokens, 536 ms at 2,048, and 6.5 OpenDecisions questions/s; a p5 instance with one replica per GPU answers 52 questions/s (measured on a GPU host; not yet deployed as an endpoint). Details: [docs/sagemaker.md](docs/sagemaker.md#speed-of-gemma-4-31b-it-on-h100).
+- Gemma-4-31B-it (62 GB of bf16 weights) fits on one 80 GB GPU with `--max-batch-size 2`. With the server's engine (ms-swift TransformersEngine) on one H100: 167 ms per decision at 512 prompt tokens and 6.5 OpenDecisions questions/s (measured on a GPU host; not yet deployed as an endpoint). vLLM on the same GPU is about 4 times faster ([below](#speed-and-cost-per-chip)). Details: [docs/sagemaker.md](docs/sagemaker.md#speed-of-gemma-4-31b-it-on-h100).
 - Request format and server options: [docs/sagemaker.md](docs/sagemaker.md#inference).
 
 ## Inference on AWS Trainium2
@@ -91,7 +91,25 @@ $VENV/bin/python neuron/decision_client.py --model ~/models/gemma4-31b-decision 
     --head ~/models/gemma4-31b-decision/scoring_head.json --out outputs/neuron/od
 ```
 
-With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 against 72.7 on GPU. One decision takes 166 ms at 128 prompt tokens, 260 ms at 512 and 700 ms at 2,048; one instance answers about 3.6 OpenDecisions questions per second (one H100: 165 ms at 512 tokens and 6.5 questions per second). The LoRA merge has been tested on synthetic weights only. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
+With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 against 72.7 on GPU. One decision takes 166 ms at 128 prompt tokens, 260 ms at 512 and 700 ms at 2,048; one instance answers about 3.6 OpenDecisions questions per second. The LoRA merge reproduces the trained checkpoint: the merged ce/checkpoint-800 served by vLLM on a GPU scores 87.7 on OpenDecisions at T = 1, the same as the unmerged evaluation. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
+
+## Speed and cost per chip
+
+The merged Gemma-4-31B-it decision model, one full model per chip (nothing split across chips), every chip measured with the same client: `/v1/completions` with the prompt as token ids and one output token.
+
+| Chip (instance) | Engine | Latency at 512 tokens | OpenDecisions questions/s | Prompt tokens/s, saturated | USD per 1M decisions |
+|---|---|---:|---:|---:|---:|
+| H100 (p5.48xlarge, one GPU) | vLLM 0.32.0 | 57 ms | 25.3 | 10,578 | $76 on demand |
+| H200 (p5en.48xlarge, one GPU) | vLLM 0.32.0 | 56 ms | 25.8 | 10,283 | $85 on demand |
+| RTX Pro 6000 (g7e.4xlarge) | vLLM 0.32.0 | 103 ms | 13.8 | 5,792 | $81 on demand |
+| Trainium2 (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 260 ms | 3.6 | 1,533 | $170 (Capacity Block) |
+
+- A decision is one prefill, so it is compute-bound: the H100 and H200 are equally fast. Each GPU saturates at 8–16 requests in flight, and beyond that latency only grows.
+- One server per GPU scales linearly: 8 servers on a p5en.48xlarge answer 205.7 OpenDecisions questions/s, about 740,000 decisions per hour.
+- The Trainium2 row is the existing Trainium2 measurement (concurrency 1–8); its stress test is still to be run.
+- Method, latency against prompt length, the stress test up to 512 concurrent requests, and prices: [docs/speed.md](docs/speed.md).
+
+![Speed per chip](results/speed/chips.png)
 
 ## Documentation
 
@@ -103,6 +121,7 @@ With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 a
 | [docs/model.md](docs/model.md) | prompt templates, the letter readout and other heads, and what was changed in ms-swift |
 | [docs/sagemaker.md](docs/sagemaker.md) | SageMaker training jobs and endpoints; full handoff notes in Chinese: [docs/sagemaker_handoff.md](docs/sagemaker_handoff.md) |
 | [docs/trn2_deployment.md](docs/trn2_deployment.md) | serving on Trainium2 with vLLM Neuron: setup, accuracy, latency and throughput |
+| [docs/speed.md](docs/speed.md) | speed and cost per chip (H100, H200, RTX Pro 6000, Trainium2): serving with vLLM, benchmarks, stress test, prices |
 
 ## Repository layout
 
@@ -111,7 +130,8 @@ With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 a
 | `ms-swift/` | vendored ms-swift (upstream `5c7f3ae`, Apache-2.0) with the decision-model changes |
 | `scripts/` | data preparation, the training launcher, evaluation and scoring |
 | `sagemaker/` | the SageMaker image, training entry point, inference server, job submission, deployment and test |
-| `neuron/` | Trainium2 serving: the Gemma 4 model for vLLM Neuron, server script, client, benchmark, LoRA merge, measured results |
+| `neuron/` | Trainium2 serving: the Gemma 4 model for vLLM Neuron, server script, client, benchmark and stress test (also used on GPUs), LoRA merge, measured results |
+| `results/speed/` | speed measurements per chip (`bench.json`, `stress.json`), the comparison figure and tables |
 | `decision_records/` | conversion of Jev requests into ms-swift decision records, with [decider](https://github.com/Mapika/decider)'s Jev prompt mapping (`jev_mapping.py`, Apache-2.0) |
 | `docker/` | the training and evaluation image |
 | `tests/` | unit tests |

@@ -1,0 +1,38 @@
+{
+  "config": {
+    "model": "/opt/dlami/nvme/models/gemma4-31b-decision",
+    "data": "/bench/data/OpenDecisions/opendecisions.jsonl",
+    "out": "/bench/outputs/h200x8_vllm/gpu7",
+    "url": "http://localhost:8007",
+    "top_k": 64,
+    "lengths": "128",
+    "reps": 1,
+    "concurrency": "8",
+    "items": 1000,
+    "seed": 8
+  },
+  "length_sweep": [
+    {
+      "prompt_tokens": 128,
+      "reps": 1,
+      "latency_p50_s": 0.029655824999963443,
+      "latency_min_s": 0.029655824999963443,
+      "latency_max_s": 0.029655824999963443,
+      "prefill_tokens_per_s": 4316.184088628719
+    }
+  ],
+  "concurrency_sweep": [
+    {
+      "concurrency": 8,
+      "questions": 1000,
+      "wall_s": 38.22611279700004,
+      "questions_per_s": 26.160127902894676,
+      "prompt_tokens_per_s": 10830.292951798396,
+      "mean_prompt_tokens": 414.0,
+      "latency_p50_s": 0.3021345230000634,
+      "latency_p90_s": 0.39917416000005235,
+      "latency_p99_s": 0.5073948727600236,
+      "items_with_missing_letters": 0
+    }
+  ]
+}

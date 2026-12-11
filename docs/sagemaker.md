@@ -131,6 +131,7 @@ python -I scripts/bench_decision_gpu.py --model <gemma-4-31B-it> --adapters <che
 - **Batching barely helps**: a batch is padded to its longest prompt, and OpenDecisions prompts vary widely in length (up to 1,730 tokens). Batch 2 is best; batch 16 does not fit in 80 GB with these prompts, so serve the 31B model with `MAX_BATCH_SIZE` 2 (`deploy_endpoint.py --max-batch-size 2`; the default, 16, is meant for small models).
 - **A whole p5 instance** (8 replicas, one per GPU, measured at the same time): 43.3 questions/s at batch 1 and 52.4 at batch 2, about 189,000 OpenDecisions-sized questions per hour. Each GPU ran as fast as alone.
 - Against one Trainium2 chip (3.6 questions/s, about 13,000 per hour; zero-shot weights, which cost the same as merged LoRA weights), one H100 is 1.8× faster, and 1.0–1.6× faster per decision depending on the prompt length.
+- **vLLM is about 4 times faster on the same H100.** With the LoRA merged and vLLM 0.32.0 serving the model, one H100 answers 25.3 OpenDecisions questions/s at concurrency 8 and takes 57 ms at 512 prompt tokens. An endpoint serving vLLM is not built yet; the comparison across chips is in [speed.md](speed.md).
 
 ## Limits
 
