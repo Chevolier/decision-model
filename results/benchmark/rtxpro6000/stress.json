@@ -4,7 +4,7 @@
     "out": "/bench/outputs/stress/rtxpro6000_1gpu",
     "url": "http://localhost:8000",
     "tokens": 512,
-    "concurrency": "1,2,4,8,16,32,64,128,256,512",
+    "concurrency": "1,2,4,8,16,32,64,128",
     "waves": 8,
     "min_requests": 200,
     "top_k": 64,
@@ -99,28 +99,6 @@
       "latency_p50_s": 11.304891904499982,
       "latency_p90_s": 11.312101552000035,
       "latency_p99_s": 11.755674291979926
-    },
-    {
-      "concurrency": 256,
-      "requests": 2048,
-      "failed": 0,
-      "wall_s": 181.07050000999993,
-      "questions_per_s": 11.310511650914398,
-      "prompt_tokens_per_s": 5790.981965268172,
-      "latency_p50_s": 22.605620922499952,
-      "latency_p90_s": 22.614833188700096,
-      "latency_p99_s": 22.628073324360003
-    },
-    {
-      "concurrency": 512,
-      "requests": 4096,
-      "failed": 0,
-      "wall_s": 362.07584345600003,
-      "questions_per_s": 11.312547009222811,
-      "prompt_tokens_per_s": 5792.024068722079,
-      "latency_p50_s": 45.208626711500074,
-      "latency_p90_s": 45.21934428049997,
-      "latency_p99_s": 45.23329276810004
     }
   ]
 }

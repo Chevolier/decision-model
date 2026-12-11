@@ -118,6 +118,7 @@ def main():
     runs = [(s.split("=", 1)[0], load(s.split("=", 1)[1])) for s in a.run]
 
     fig, (ln, tp, lat) = plt.subplots(1, 3, figsize=(16, 4.8))
+    ends = []
     for (label, r), color in zip(runs, SERIES):
         if "bench" in r:
             rows = r["bench"]["length_sweep"]
@@ -131,10 +132,14 @@ def main():
         t = [w["prompt_tokens_per_s"] for w in rows]
         p50 = [1000 * w["latency_p50_s"] for w in rows]
         tp.plot(x, t, color=color, linewidth=2, linestyle=ls, marker="o", markersize=5, label=f"{label} ({src})")
-        tp.annotate(f"{label} {max(t):,.0f}", (x[-1], t[-1]), xytext=(4, 0), textcoords="offset points",
-                    va="center", fontsize=9, color=INK)
+        ends.append((t[-1], x[-1], f"{label} {max(t):,.0f}"))
         lat.plot(x, p50, color=color, linewidth=2, linestyle=ls, marker="o", markersize=5, label=label)
 
+    last = None                                     # end labels, highest first, kept apart vertically
+    for y, x, text in sorted(ends, reverse=True):
+        y = y if last is None else min(y, last - 450)
+        tp.annotate(text, (x, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=9, color=INK)
+        last = y
     style(ln, "Prompt tokens", "Latency (p50)", "One request at a time: random token ids")
     ln.set_yscale("log")
     ln.yaxis.set_major_formatter(MS)
@@ -149,7 +154,7 @@ def main():
         ax.legend(frameon=False, fontsize=8.5, labelcolor=INK2)
     tp.legend(frameon=False, fontsize=8.5, labelcolor=INK2, loc="center", bbox_to_anchor=(0.45, 0.66))
     for ax in (tp, lat):
-        ax.set_xticks([2 ** k for k in range(0, 10, 1)])
+        ax.set_xticks([2 ** k for k in range(0, 8)])
     fig.suptitle("Gemma-4-31B decision model, one model per chip: one prefill and one output token per decision",
                  x=0.01, ha="left", color=INK, fontsize=12)
     fig.tight_layout()

@@ -98,6 +98,7 @@ def test_merge_lora_matches_closed_form(tmp_path):
     st.save_file({f"{prefix}.lora_A.weight": A, f"{prefix}.lora_B.weight": B}, str(adapter / "adapter_model.safetensors"))
     (adapter / "adapter_config.json").write_text(json.dumps({"r": 2, "lora_alpha": 4}))
     (adapter / "scoring_head.json").write_text("{}")
+    st.save_file({"bias": torch.zeros(4)}, str(adapter / "scoring_head.safetensors"))
 
     info = merge(base, adapter, out)
     assert info["merged_weights"] == 1 and info["scale"] == 2.0
@@ -106,3 +107,23 @@ def test_merge_lora_matches_closed_form(tmp_path):
     assert torch.equal(merged["model.language_model.layers.0.self_attn.q_proj.weight"], expected)
     assert torch.equal(merged["model.language_model.norm.weight"], norm)
     assert (out / "config.json").exists() and (out / "scoring_head.json").exists()
+    # vLLM loads every *.safetensors of a single-file model: only model weights may be there
+    assert sorted(f.name for f in out.glob("*.safetensors")) == ["model.safetensors"]
+
+
+def test_merge_lora_maps_text_model_keys_to_multimodal_checkpoint():
+    # Qwen3.5: ms-swift trains the text model (`model.layers.*`); the checkpoint stores `model.language_model.layers.*`
+    # and an MTP tower `mtp.layers.*` whose suffixes collide with the decoder's.
+    from merge_lora import base_weight_key
+
+    base = {"model.language_model.layers.0.mlp.down_proj.weight", "mtp.layers.0.mlp.down_proj.weight",
+            "model.language_model.layers.0.linear_attn.in_proj_a.weight"}
+    assert base_weight_key("base_model.model.model.layers.0.mlp.down_proj.lora_A.weight", base) \
+        == "model.language_model.layers.0.mlp.down_proj.weight"
+    assert base_weight_key("base_model.model.model.layers.0.linear_attn.in_proj_a.lora_B.weight", base) \
+        == "model.language_model.layers.0.linear_attn.in_proj_a.weight"
+    # Gemma 4: the adapter already names the multimodal path
+    assert base_weight_key("base_model.model.model.language_model.layers.0.mlp.down_proj.lora_A.weight", base) \
+        == "model.language_model.layers.0.mlp.down_proj.weight"
+    with pytest.raises(KeyError):
+        base_weight_key("base_model.model.model.layers.9.mlp.up_proj.lora_A.weight", base)

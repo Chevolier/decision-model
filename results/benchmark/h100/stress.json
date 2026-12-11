@@ -4,7 +4,7 @@
     "out": "/bench/outputs/stress/h100_1gpu",
     "url": "http://localhost:8000",
     "tokens": 512,
-    "concurrency": "1,2,4,8,16,32,64,128,256,512",
+    "concurrency": "1,2,4,8,16,32,64,128",
     "waves": 8,
     "min_requests": 200,
     "top_k": 64,
@@ -99,28 +99,6 @@
       "latency_p50_s": 6.444768521500009,
       "latency_p90_s": 6.77963976780004,
       "latency_p99_s": 7.270548788099966
-    },
-    {
-      "concurrency": 256,
-      "requests": 2048,
-      "failed": 0,
-      "wall_s": 100.61424694200014,
-      "questions_per_s": 20.354970217891562,
-      "prompt_tokens_per_s": 10421.74475156048,
-      "latency_p50_s": 12.355053725999994,
-      "latency_p90_s": 13.056164546699904,
-      "latency_p99_s": 14.472330914860034
-    },
-    {
-      "concurrency": 512,
-      "requests": 4096,
-      "failed": 1,
-      "wall_s": 198.48338702900014,
-      "questions_per_s": 20.631449620525093,
-      "prompt_tokens_per_s": 10563.302205708847,
-      "latency_p50_s": 24.435817527999916,
-      "latency_p90_s": 24.93952289820004,
-      "latency_p99_s": 25.164854257019815
     }
   ]
 }

@@ -1,27 +1,37 @@
-"""Deploy a trained decision-model checkpoint as a SageMaker real-time endpoint (server: sagemaker/serve.py).
+"""Deploy a trained decision-model checkpoint as a SageMaker real-time endpoint (the vLLM server sagemaker/serve.py,
+in the serving image of sagemaker/Dockerfile.serve).
 
+    # a small model: base model + checkpoint, merged by the server at start-up
     python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
-        --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v2" \
+        --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
         --checkpoint-s3 s3://.../jobs/<training job>/checkpoints/run/checkpoint-800/ \
         --base-model-s3 s3://.../models/Qwen3.5-2B/ --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
+    # a large model: merged beforehand (neuron/merge_lora.py) and uploaded
+    python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --image ... \
+        --merged-model-s3 s3://.../models/gemma4-31b-decision/ --instance-type ml.p5.48xlarge
     python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete
 
 Steps:
-1. Model directory: copies (server-side) the base model to <prefix>/base/ and the checkpoint's inference files (no
-   optimizer state) to <prefix>/adapter/, with prefix s3://sagemaker-<region>-<account>/decision-model/endpoints/
-   <name>/<version>/. The endpoint mounts it uncompressed at /opt/ml/model.
-2. Model <name>-<version> and endpoint config <name>-<version>-<type> (one instance; 1 h for download and start-up,
-   the image is about 45 GB).
+1. Model directory. With --merged-model-s3 the endpoint mounts that prefix as it is. Otherwise the base model is
+   copied (server-side) to <prefix>/base/ and the checkpoint's inference files (no optimizer state) to
+   <prefix>/adapter/, with prefix s3://sagemaker-<region>-<account>/decision-model/endpoints/<name>/<version>/; the
+   server merges them at start-up. The endpoint mounts the directory uncompressed at /opt/ml/model.
+2. Model <name>-<version> and endpoint config <name>-<version>-<type>: one instance, the host image --ami-version (its
+   NVIDIA driver must run the CUDA 13 image), --provision-timeout for capacity, 1 h for the model download, and
+   --startup-timeout for the server to answer /ping (SageMaker restarts a failing container until then).
+   The server runs one vLLM replica per --gpus-per-replica GPUs of the instance (default 1: a full model per GPU).
 3. Endpoint <name>: created, or updated in place (no downtime) when it exists. On a capacity error the next
    --instance-type is tried. Waits until InService.
---image, --checkpoint-s3, --base-model-s3 and --model-s3 may contain {region} and {account} (the caller's account, from
+--image, --checkpoint-s3, --base-model-s3, --merged-model-s3 and --model-s3 may contain {region} and {account} (the caller's account, from
 STS). The execution role is --role or $SAGEMAKER_ROLE_ARN.
 --delete removes the endpoint, its endpoint configs and models (the S3 model directories are kept).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import sys
 import time
 
@@ -74,10 +84,19 @@ def delete(sm, name: str) -> None:
                 break
     except sm.exceptions.ClientError as e:
         print(f"endpoint {name}: {e}")
-    for cfg in sm.list_endpoint_configs(NameContains=name, MaxResults=100)["EndpointConfigs"]:
-        sm.delete_endpoint_config(EndpointConfigName=cfg["EndpointConfigName"]); print(f"deleted config {cfg['EndpointConfigName']}")
-    for m in sm.list_models(NameContains=name, MaxResults=100)["Models"]:
-        sm.delete_model(ModelName=m["ModelName"]); print(f"deleted model {m['ModelName']}")
+    # Only this endpoint's own names, <name>-<YYYYmmdd-HHMMSS>[-<type>]: NameContains alone would also match other
+    # endpoints whose names start with <name> (decision-qwen35-2b matches decision-qwen35-2b-b-...).
+    own = re.compile(re.escape(name) + r"-\d{8}-\d{6}(-[a-z0-9]+)?$")
+    for cfg in sm.get_paginator("list_endpoint_configs").paginate(NameContains=name):
+        for c in cfg["EndpointConfigs"]:
+            if own.fullmatch(c["EndpointConfigName"]):
+                sm.delete_endpoint_config(EndpointConfigName=c["EndpointConfigName"])
+                print(f"deleted config {c['EndpointConfigName']}")
+    for page in sm.get_paginator("list_models").paginate(NameContains=name):
+        for m in page["Models"]:
+            if own.fullmatch(m["ModelName"]):
+                sm.delete_model(ModelName=m["ModelName"])
+                print(f"deleted model {m['ModelName']}")
 
 
 def main():
@@ -87,29 +106,42 @@ def main():
     ap.add_argument("--image", help="ECR URI of the SageMaker image (sagemaker/build_and_push.sh), in --region")
     ap.add_argument("--checkpoint-s3", help="S3 prefix of a training checkpoint (…/checkpoints/run/checkpoint-<n>/)")
     ap.add_argument("--base-model-s3", help="S3 prefix of the base model")
+    ap.add_argument("--merged-model-s3", help="S3 prefix of a merged model (neuron/merge_lora.py: weights, tokenizer, "
+                    "scoring_head.json); mounted as it is")
     ap.add_argument("--model-s3", help="an already assembled model directory (base/ + adapter/); skips step 1")
     ap.add_argument("--instance-type", default="ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge",
                     help="comma-separated, tried in order on capacity errors")
     ap.add_argument("--role", default=os.environ.get("SAGEMAKER_ROLE_ARN"),
                     help="SageMaker execution role ARN (default: $SAGEMAKER_ROLE_ARN)")
-    ap.add_argument("--max-batch-size", type=int, default=16)
+    ap.add_argument("--gpus-per-replica", type=int, default=1, help="GPUs per vLLM replica (tensor parallel)")
+    ap.add_argument("--max-model-len", type=int, default=8192, help="longest prompt in tokens")
+    ap.add_argument("--temperatures", help='JSON per-kind temperatures overriding scoring_head.json, e.g. '
+                    '\'{"noul": 0.99, "choice": 1.28, "score": 1.0}\'')
+    ap.add_argument("--ami-version", default="al2023-ami-sagemaker-inference-gpu-4-1",
+                    help="host image of the instance; the default has NVIDIA driver 580 for the CUDA 13 vLLM image "
+                         "(older hosts refuse to start it: CannotStartContainerError)")
+    ap.add_argument("--startup-timeout", type=int, default=1200,
+                    help="seconds from container start until /ping must answer 200 (60-3600). A failing server is "
+                         "restarted until then, so this is how long a broken deployment takes to fail")
+    ap.add_argument("--provision-timeout", type=int, default=600,
+                    help="seconds to wait for instance capacity before the endpoint fails (300-3600)")
     ap.add_argument("--delete", action="store_true", help="delete the endpoint, its configs and models")
     a = ap.parse_args()
     sm = boto3.client("sagemaker", region_name=a.region)
     if a.delete:
         delete(sm, a.name)
         return
-    if not a.image or not (a.model_s3 or (a.checkpoint_s3 and a.base_model_s3)):
-        ap.error("give --image and either --model-s3 or --checkpoint-s3 with --base-model-s3")
+    if not a.image or not (a.merged_model_s3 or a.model_s3 or (a.checkpoint_s3 and a.base_model_s3)):
+        ap.error("give --image and --merged-model-s3, --model-s3, or --checkpoint-s3 with --base-model-s3")
     if not a.role:
         ap.error("give --role or set SAGEMAKER_ROLE_ARN (the SageMaker execution role)")
     account = boto3.client("sts", region_name=a.region).get_caller_identity()["Account"]
-    for k in ("image", "checkpoint_s3", "base_model_s3", "model_s3"):
+    for k in ("image", "checkpoint_s3", "base_model_s3", "merged_model_s3", "model_s3"):
         if getattr(a, k):
             setattr(a, k, getattr(a, k).format(region=a.region, account=account))
 
     version = time.strftime("%Y%m%d-%H%M%S")
-    prefix = a.model_s3
+    prefix = a.merged_model_s3 or a.model_s3
     if not prefix:
         prefix = f"s3://sagemaker-{a.region}-{account}/decision-model/endpoints/{a.name}/{version}/"
         s3 = boto3.client("s3", region_name=a.region)
@@ -119,10 +151,13 @@ def main():
         print(f"adapter: {n} files -> {prefix}adapter/", flush=True)
         print(f"base: {copy_prefix(s3, a.base_model_s3, prefix + 'base/')} files -> {prefix}base/", flush=True)
 
+    env = {"GPUS_PER_REPLICA": str(a.gpus_per_replica), "MAX_MODEL_LEN": str(a.max_model_len)}
+    if a.temperatures:
+        env["TEMPERATURES"] = json.dumps(json.loads(a.temperatures))
     model = f"{a.name}-{version}"
     sm.create_model(
         ModelName=model, ExecutionRoleArn=a.role,
-        PrimaryContainer={"Image": a.image, "Environment": {"MAX_BATCH_SIZE": str(a.max_batch_size)},
+        PrimaryContainer={"Image": a.image, "Environment": env,
                           "ModelDataSource": {"S3DataSource": {"S3Uri": prefix.rstrip("/") + "/", "S3DataType": "S3Prefix",
                                                                "CompressionType": "None"}}},
         Tags=[{"Key": "project", "Value": "decision-model"}])
@@ -134,8 +169,9 @@ def main():
         sm.create_endpoint_config(
             EndpointConfigName=config,
             ProductionVariants=[{"VariantName": "AllTraffic", "ModelName": model, "InstanceType": instance_type,
-                                 "InitialInstanceCount": 1, "ContainerStartupHealthCheckTimeoutInSeconds": 3600,
-                                 "ModelDataDownloadTimeoutInSeconds": 3600}],
+                                 "InitialInstanceCount": 1, "ContainerStartupHealthCheckTimeoutInSeconds": a.startup_timeout,
+                                 "ModelDataDownloadTimeoutInSeconds": 3600, "InferenceAmiVersion": a.ami_version,
+                                 "VariantInstanceProvisionTimeoutInSeconds": a.provision_timeout}],
             Tags=[{"Key": "project", "Value": "decision-model"}])
         try:
             if exists:

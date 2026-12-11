@@ -1,10 +1,11 @@
-# Context of sagemaker/Dockerfile (repository root): only the files it copies.
+# Context of sagemaker/Dockerfile and sagemaker/Dockerfile.serve (repository root): only the files they copy.
 *
-!decider/decider
 !decision_records
 !scripts/swift_decider_plugin.py
-!scripts/predict_decision_sets.py
 !sagemaker/entry.sh
 !sagemaker/train_entry.sh
 !sagemaker/serve.py
+!sagemaker/serve_entry.sh
+!neuron/decision_neuron.py
+!neuron/merge_lora.py
 **/__pycache__

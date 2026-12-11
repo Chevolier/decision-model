@@ -1,7 +1,7 @@
 """Stress-test decision servers: throughput and latency against the number of requests in flight.
 
     python neuron/stress_decision.py --model ~/models/gemma-4-31B-it --out outputs/stress/h200_1gpu \
-        --concurrency 1,2,4,8,16,32,64,128,256,512 --tokens 512
+        --concurrency 1,2,4,8,16,32,64,128 --tokens 512
     python neuron/stress_decision.py ... --url http://localhost:8000,http://localhost:8001,...   # several servers
 
 Every request is a decision as in neuron/bench_decision.py: `<bos>` plus random token ids, exactly --tokens prompt
@@ -90,7 +90,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--url", default="http://localhost:8000", help="one server or a comma-separated list")
     ap.add_argument("--tokens", type=int, default=512)
-    ap.add_argument("--concurrency", default="1,2,4,8,16,32,64,128,256")
+    ap.add_argument("--concurrency", default="1,2,4,8,16,32,64,128")
     ap.add_argument("--waves", type=int, default=8, help="requests per level = waves x concurrency (at least --min-requests)")
     ap.add_argument("--min-requests", type=int, default=200)
     ap.add_argument("--top-k", type=int, default=64)

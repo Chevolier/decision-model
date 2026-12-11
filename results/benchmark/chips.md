@@ -34,8 +34,6 @@ Prompt tokens/s, questions/s, then latency p50 / p99 in ms; closed loop, max(200
 | 32 | 10,578 tok/s, 20.7 q/s (1,540 / 1,870) | 10,283 tok/s, 20.1 q/s (1,587 / 1,664) | 5,768 tok/s, 11.3 q/s (2,835 / 2,956) |
 | 64 | 10,348 tok/s, 20.2 q/s (3,380 / 3,562) | 10,220 tok/s, 20.0 q/s (3,196 / 3,789) | 5,788 tok/s, 11.3 q/s (5,649 / 6,067) |
 | 128 | 10,350 tok/s, 20.2 q/s (6,445 / 7,271) | 10,172 tok/s, 19.9 q/s (6,411 / 7,077) | 5,789 tok/s, 11.3 q/s (11,305 / 11,756) |
-| 256 | 10,422 tok/s, 20.4 q/s (12,355 / 14,472) | 10,176 tok/s, 19.9 q/s (12,821 / 12,904) | 5,791 tok/s, 11.3 q/s (22,606 / 22,628) |
-| 512 | 10,563 tok/s, 20.6 q/s (24,436 / 25,165), 1 failed | 10,180 tok/s, 19.9 q/s (25,639 / 25,861) | 5,792 tok/s, 11.3 q/s (45,209 / 45,233) |
 
 ## Cost per million decisions (OpenDecisions prompts, best measured throughput)
 

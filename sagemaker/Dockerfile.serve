@@ -1,0 +1,18 @@
+# The SageMaker serving image: vLLM's OpenAI server image plus the decision front end (sagemaker/serve.py), the prompt
+# and letter head (neuron/decision_neuron.py), the LoRA merge (neuron/merge_lora.py) and the Jev mapping
+# (decision_records/). SageMaker starts endpoints as `<image> serve`. Build from the repository root
+# (sagemaker/build_and_push.sh builds and pushes it):
+#
+#   docker build -f sagemaker/Dockerfile.serve -t decision-model-serve:latest .
+ARG BASE=vllm/vllm-openai:v0.32.0
+FROM ${BASE}
+COPY decision_records /opt/decision-model/decision_records
+COPY neuron/decision_neuron.py neuron/merge_lora.py /opt/decision-model/neuron/
+COPY sagemaker/serve.py sagemaker/serve_entry.sh /opt/decision-model/sagemaker/
+RUN chmod +x /opt/decision-model/sagemaker/serve_entry.sh \
+ && cd /opt/decision-model/sagemaker && python3 -c "import ast, sys; ast.parse(open('serve.py').read()); \
+sys.path[:0] = ['..', '../neuron']; import decision_neuron, merge_lora, fastapi, uvicorn, httpx; \
+from decision_records.swift_records import jev_item_to_record"
+ENV HF_HUB_OFFLINE=1
+EXPOSE 8080
+ENTRYPOINT ["/opt/decision-model/sagemaker/serve_entry.sh"]

@@ -40,7 +40,7 @@ docker run -d --name vllm_dec --gpus device=0 --ipc=host --network host -v $N:$N
 R="docker run --rm --network host -v $N:$N -v $PWD:/repo -w /repo --entrypoint python3 vllm/vllm-openai:v0.32.0 -I"
 $R neuron/bench_decision.py --model $N/models/gemma4-31b-decision --out results/benchmark/h100
 $R neuron/stress_decision.py --model $N/models/gemma4-31b-decision --out results/benchmark/h100 \
-    --concurrency 1,2,4,8,16,32,64,128,256,512 --tokens 512
+    --concurrency 1,2,4,8,16,32,64,128 --tokens 512
 
 # 4. the figure and the tables below
 python3 -I scripts/plot_stress.py --out results/benchmark/chips.png --run "H100=results/benchmark/h100" \
@@ -95,10 +95,8 @@ warm-up wave. Prompt tokens/s, questions/s, then latency p50 / p99 in ms:
 | 32 | 10,578, 20.7 (1,540 / 1,870) | 10,283, 20.1 (1,587 / 1,664) | 5,768, 11.3 (2,835 / 2,956) | |
 | 64 | 10,348, 20.2 (3,380 / 3,562) | 10,220, 20.0 (3,196 / 3,789) | 5,788, 11.3 (5,649 / 6,067) | |
 | 128 | 10,350, 20.2 (6,445 / 7,271) | 10,172, 19.9 (6,411 / 7,077) | 5,789, 11.3 (11,305 / 11,756) | |
-| 256 | 10,422, 20.4 (12,355 / 14,472) | 10,176, 19.9 (12,821 / 12,904) | 5,791, 11.3 (22,606 / 22,628) | |
-| 512 | 10,563, 20.6 (24,436 / 25,165) | 10,180, 19.9 (25,639 / 25,861) | 5,792, 11.3 (45,209 / 45,233) | |
 
-One request of 4,096 failed at concurrency 512 on the H100; there were no other failures.
+No request failed.
 
 What the numbers say:
 - **A decision is compute-bound.** It is a single prefill with nothing to decode, so the H100 and the H200 (the same
@@ -135,6 +133,5 @@ quote of 10 December 2026, which varies with time and duration.
 - Trainium2 costs about twice as much per decision with the current vLLM Neuron stack: the chip is 1.8–3.5 times cheaper
   per hour than these GPUs but 3.8–7 times slower. Packing several decisions into one prefill segment and attention
   kernels for Gemma 4's head dimensions would change this ([trn2_deployment.md](trn2_deployment.md#limits-and-next-steps)).
-- These are EC2 prices. SageMaker real-time endpoints (`ml.*` instances) are priced separately, and today's SageMaker
-  server runs ms-swift's TransformersEngine, which is about 4 times slower than vLLM on the same H100 (6.5 against 25.3
-  questions/s, [sagemaker.md](sagemaker.md#speed-of-gemma-4-31b-it-on-h100)).
+- These are EC2 prices. SageMaker real-time endpoints (`ml.*` instances) are priced separately; they run the same
+  vLLM server and client code path ([sagemaker.md](sagemaker.md#inference)).

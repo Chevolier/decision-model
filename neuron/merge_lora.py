@@ -20,14 +20,29 @@ import shutil
 from pathlib import Path
 
 
+# A model trained as its text-only class names the decoder `model.layers.*`, while the checkpoint of the multimodal
+# class (Qwen3.5, Gemma 4) stores it as `model.language_model.layers.*`.
+TEXT_PREFIXES = ("model.language_model.", "language_model.model.", "language_model.")
+
+
 def base_weight_key(lora_key: str, base_keys: set[str]) -> str:
-    """`...<module>.lora_A.weight` -> the base checkpoint's `<module>.weight` (longest matching suffix)."""
+    """`...<module>.lora_A.weight` -> the base checkpoint's `<module>.weight`: the longest suffix of the module path
+    that is a base key, else the path with its text-model prefix `model.` replaced by the multimodal one. A plain
+    suffix match is not enough: `layers.0.mlp.down_proj` also names Qwen3.5's `mtp.layers.0.mlp.down_proj`."""
     module = lora_key.split(".lora_A.")[0].split(".lora_B.")[0]
     parts = module.split(".")
     for i in range(len(parts)):
         for cand in (".".join(parts[i:]) + ".weight", ".".join(parts[i:]) + ".base_layer.weight"):
             if cand in base_keys:
                 return cand
+    for i in range(len(parts)):
+        if parts[i] == "model" and i + 1 < len(parts) and parts[i + 1] == "layers":
+            rest = ".".join(parts[i + 1:])
+            hits = [p + rest + ".weight" for p in TEXT_PREFIXES if p + rest + ".weight" in base_keys]
+            if len(hits) == 1:
+                return hits[0]
+            if hits:
+                raise KeyError(f"LoRA tensor {lora_key} matches several base weights: {hits}")
     raise KeyError(f"no base weight for LoRA tensor {lora_key}")
 
 
@@ -71,9 +86,10 @@ def merge(base: Path, adapter: Path, out: Path, shard_gb: float = 5.0) -> dict:
     for p in base.iterdir():
         if p.is_file() and not p.name.endswith(".safetensors") and p.name != index_file.name:
             shutil.copy2(p, out / p.name)
-    for name in ("scoring_head.json", "scoring_head.safetensors"):
-        if (adapter / name).exists():
-            shutil.copy2(adapter / name, out / name)
+    # scoring_head.json holds the letter ids, biases and temperatures. scoring_head.safetensors is not copied: vLLM
+    # loads every *.safetensors of a model without an index, and its `bias` tensor is not a model weight.
+    if (adapter / "scoring_head.json").exists():
+        shutil.copy2(adapter / "scoring_head.json", out / "scoring_head.json")
 
     new_map, shard, shard_bytes, n_shard, merged = {}, {}, 0, 0, 0
     limit = int(shard_gb * 2**30)

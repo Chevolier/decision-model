@@ -2,7 +2,7 @@
 
 A Jev-style **decision model**: given a state (text, a JSON record or a conversation) and a typed question (one of N options, yes/no, or a level on a scale), it returns a calibrated probability for every option. The answer comes from **one forward pass and one output token**: each option is written behind a letter, and the model's letter logits at the last prompt token, plus a trained bias and divided by a fitted temperature, give the option probabilities.
 
-We fine-tune open chat models (Gemma-4-31B-it, Qwen3.5 2B/4B/9B) with LoRA on Jeff's DecisionBank-260k, using a vendored, modified [ms-swift](https://github.com/modelscope/ms-swift). Training runs as an Amazon SageMaker training job. The trained model serves from a SageMaker real-time endpoint or, for Gemma-4-31B-it, from AWS Trainium2 with vLLM Neuron.
+We fine-tune open chat models (Gemma-4-31B-it, Qwen3.5 2B/4B/9B) with LoRA on Jeff's DecisionBank-260k, using a vendored, modified [ms-swift](https://github.com/modelscope/ms-swift). Training runs as an Amazon SageMaker training job. The trained model serves with vLLM from a SageMaker real-time endpoint or, for Gemma-4-31B-it, from AWS Trainium2 with vLLM Neuron.
 
 ## Best results
 
@@ -21,7 +21,7 @@ OpenDecisions and JevBench: 8× H200, 1 November 2026 (a rerun on 8× H100 gave 
 
 ## Training on SageMaker
 
-One image serves both training and inference. Put the data and the base model in S3, build the image, and submit a job. With `--race` the job is submitted to several instance types and regions at once; the first one that gets capacity runs and the others are stopped.
+Training jobs and endpoints use two images: the training image (ms-swift) and the serving image (vLLM). Put the data and the base model in S3, build and push the images, and submit a job. With `--race` the job is submitted to several instance types and regions at once; the first one that gets capacity runs and the others are stopped.
 
 ```bash
 export SAGEMAKER_ROLE_ARN=<SageMaker execution role ARN>      # {account} and {region} are filled in by the scripts
@@ -30,35 +30,67 @@ scripts/fetch_jeff_data.sh train                               # DecisionBank (1
 python3 -I scripts/make_jeff_val.py --bank data/train/DecisionBank/data/DecisionBank-625k --out data/val/DecisionBank-heldout
 python3 scripts/jeff_to_swift.py --out data/jeff_swift --train_only
 aws s3 cp --recursive data/jeff_swift $B/data/jeff_swift/
-aws s3 sync ~/models/gemma-4-31B-it $B/models/gemma-4-31B-it/       # base model (62 GB)
-DOCKER="sudo docker" sagemaker/build_and_push.sh v3          # -> ECR decision-model-sagemaker:v3 in us-east-1 and us-east-2
+aws s3 sync ~/models/Qwen3.5-2B $B/models/Qwen3.5-2B/          # base models (4.3 GB and 62 GB)
+aws s3 sync ~/models/gemma-4-31B-it $B/models/gemma-4-31B-it/
+REGIONS=us-east-1 DOCKER="sudo docker" sagemaker/build_and_push.sh v4
+# -> ECR decision-model-sagemaker:v4 (training) and decision-model-sagemaker-serve:v4 (serving)
+```
 
-python sagemaker/submit_training_job.py --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
+Qwen3.5-2B with the default recipe (800 steps, learning rate 1e-4, cross-entropy + 0.5 × RPS):
+
+```bash
+python sagemaker/submit_training_job.py --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v4" \
+    --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/Qwen3.5-2B/" \
+    --data-s3  "s3://sagemaker-{region}-{account}/decision-model/data/jeff_swift/" \
+    --instance-type us-east-1/ml.p4d.24xlarge:8,us-east-1/ml.g6e.12xlarge:8 --race --wait \
+    --job-name decision-qwen35-2b -- --group_by_length true
+```
+
+Gemma-4-31B-it with the recipe behind the best results (the Jeff 1.1 schedule, cross-entropy only; the results use step 800), LoRA restricted to the language model (Gemma 4 loads its vision tower too):
+
+```bash
+python sagemaker/submit_training_job.py --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v4" \
     --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/gemma-4-31B-it/" \
     --data-s3  "s3://sagemaker-{region}-{account}/decision-model/data/jeff_swift/" \
-    --instance-type us-east-1/ml.p5.48xlarge:4,us-east-1/ml.p4de.24xlarge:4 --race --job-name decision-gemma4-31b \
+    --instance-type us-east-1/ml.p5.48xlarge:4,us-east-1/ml.p4de.24xlarge:4 --race --wait --job-name decision-gemma4-31b \
     -- --group_by_length true --max_steps 1500 --warmup_steps 250 \
     --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' --learning_rate 2e-5 --loss_type scoring \
     --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'
 ```
 
-- Checkpoints sync to `$B/jobs/<job>/checkpoints/` during training. After a spot interruption the job resumes from the latest one.
-- `:4` in `--instance-type` is the number of questions per GPU (4 for the 31B model on 80 GB GPUs); gradient accumulation keeps 192 questions per step.
-- Arguments after `--` go to `swift sft`. These are the best Gemma-4-31B-it recipe (the Jeff 1.1 schedule, cross-entropy only; the results use step 800), with LoRA restricted to the language model: Gemma 4 loads its vision tower too.
-- The 31B results were trained with this recipe on an 8× H200 GPU host with the repository's training image (`scripts/run_jeff_experiment.sh`, about 9.5 s per step); Gemma-4-31B-it has not been run as a SageMaker job yet.
+- `:8` / `:4` in `--instance-type` is the number of questions per GPU; gradient accumulation keeps 192 questions per step. Arguments after `--` go to `swift sft`.
+- Checkpoints sync to `$B/jobs/<job>/checkpoints/run/checkpoint-<step>/` every 100 steps. After a spot interruption the job resumes from the latest one.
+- Qwen3.5-2B ran as this job on 11 December 2026: ml.p4d.24xlarge (8× A100 40 GB) got capacity in 8.5 minutes (p5 and p4de were refused for quota), and 800 steps took 45 minutes (2,801 billable seconds). Val accuracy went from 0.744 at step 100 to 0.836 at step 800.
+- The 31B results were trained with the Gemma recipe on an 8× H200 GPU host with the repository's training image (`scripts/run_jeff_experiment.sh`, about 9.5 s per step); Gemma-4-31B-it has not been run as a SageMaker job yet.
 - Instance quotas, monitoring, recipe overrides and outputs: [docs/sagemaker.md](docs/sagemaker.md). The recipe in detail: [docs/training.md](docs/training.md).
 
 ## Inference on SageMaker
 
-Deploy a checkpoint as a real-time endpoint and send Jev-style questions:
+The endpoint serves the model with **vLLM**: one vLLM server per GPU (a full model on each GPU) behind a small front end (`sagemaker/serve.py`) that answers SageMaker's `/ping` and `/invocations`. A decision is one prefill and one output token; the front end renders the prompt, asks vLLM for the next-token log-probabilities and applies the trained letter head, the same code path as the benchmarks in [docs/speed.md](docs/speed.md).
+
+Qwen3.5-2B: give the base model and the checkpoint; the server merges the LoRA into the base weights at start-up.
 
 ```bash
+python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
+    --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
+    --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ --base-model-s3 $B/models/Qwen3.5-2B/ \
+    --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
+python sagemaker/test_endpoint.py --endpoint decision-qwen35-2b --region us-east-1 \
+    --val-file data/jeff_swift/val.jsonl --n 512                  # examples, error handling, accuracy, latency
+python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete   # endpoints bill by the hour
+```
+
+Gemma-4-31B-it: merge the LoRA once (62 GB of weights), upload the merged model and serve one replica per GPU; `--temperatures` sets the fitted temperatures (the step-800 checkpoint stores T = 1):
+
+```bash
+python3 neuron/merge_lora.py --base ~/models/gemma-4-31B-it --adapter <checkpoint-800> --out ~/models/gemma4-31b-decision
+aws s3 sync ~/models/gemma4-31b-decision $B/models/gemma4-31b-decision/
 python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 \
-    --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
-    --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ --base-model-s3 $B/models/gemma-4-31B-it/ \
-    --instance-type <ml instance with one GPU of 80 GB or more> --max-batch-size 2
-python sagemaker/test_endpoint.py --endpoint decision-gemma4-31b --region us-east-1    # examples, error handling, latency
-python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --delete   # endpoints bill by the hour
+    --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
+    --merged-model-s3 $B/models/gemma4-31b-decision/ --instance-type ml.p5.48xlarge \
+    --temperatures '{"noul": 0.99, "choice": 1.28, "score": 1.0}'
+python sagemaker/test_endpoint.py --endpoint decision-gemma4-31b --region us-east-1
+python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --delete
 ```
 
 ```json
@@ -71,9 +103,9 @@ POST /invocations
                   "probs": [0.993, 0.001, 0.006], "answer": "billing"}]}
 ```
 
-- The endpoint runs the same code as the offline evaluation, so it returns the same probabilities.
-- Gemma-4-31B-it (62 GB of bf16 weights) fits on one 80 GB GPU with `--max-batch-size 2`. No 31B endpoint has been created yet: on an instance with several GPUs the server splits the model over them, which fails today ([docs/sagemaker.md](docs/sagemaker.md#limits)), so the endpoint needs an instance with a single GPU of 80 GB or more. With the server's engine (ms-swift TransformersEngine) on one H100: 167 ms per decision at 512 prompt tokens and 6.5 OpenDecisions questions/s (measured on a GPU host; not yet deployed as an endpoint). vLLM on the same GPU is about 4 times faster ([below](#speed-and-cost-per-chip)). Details: [docs/sagemaker.md](docs/sagemaker.md#speed-of-gemma-4-31b-it-on-h100).
-- Request format and server options: [docs/sagemaker.md](docs/sagemaker.md#inference).
+- Qwen3.5-2B ran as this endpoint on 11 December 2026 (ml.g6e.xlarge, one L40S, us-east-2): InService 9 minutes after it was created, val accuracy 0.836 on 1,024 questions (the training job: 0.836), 91–95 ms for one question per request, and 49–57 questions/s with 16 questions per request (5–6 times the previous TransformersEngine server) and 64 with 128. In us-east-1 no ml.g6e.xlarge or ml.g5.xlarge capacity was available that day.
+- Gemma-4-31B-it has not been deployed as an endpoint yet. The same vLLM server on one H100 takes 57 ms per decision at 512 prompt tokens and answers 25 OpenDecisions questions/s, so an ml.p5.48xlarge with 8 replicas would answer about 200 per second ([docs/speed.md](docs/speed.md)).
+- Request format, server options and limits: [docs/sagemaker.md](docs/sagemaker.md#inference).
 
 ## Inference on AWS Trainium2
 
@@ -98,13 +130,13 @@ The merged Gemma-4-31B-it decision model, one full model per chip (nothing split
 |---|---|---:|---:|---:|---:|
 | H100 (p5.48xlarge, one GPU) | vLLM 0.32.0 | 57 ms | 25.3 | 10,578 | $76 on demand |
 | H200 (p5en.48xlarge, one GPU) | vLLM 0.32.0 | 56 ms | 25.8 | 10,283 | $85 on demand |
-| RTX Pro 6000 (g7e.4xlarge) | vLLM 0.32.0 | 103 ms | 13.8 | 5,792 | $81 on demand |
+| RTX Pro 6000 (g7e.4xlarge) | vLLM 0.32.0 | 103 ms | 13.8 | 5,789 | $81 on demand |
 | Trainium2 (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 260 ms | 3.6 | 1,533 | $170 (Capacity Block) |
 
 - A decision is one prefill, so it is compute-bound: the H100 and H200 are equally fast. Each GPU saturates at 8–16 requests in flight, and beyond that latency only grows.
 - One server per GPU scales linearly: 8 servers on a p5en.48xlarge answer 205.7 OpenDecisions questions/s, about 740,000 decisions per hour.
 - The Trainium2 row is the existing Trainium2 measurement (concurrency 1–8); its stress test is still to be run.
-- Method, latency against prompt length, the stress test up to 512 concurrent requests, and prices: [docs/speed.md](docs/speed.md).
+- Method, latency against prompt length, the stress test up to 128 concurrent requests, and prices: [docs/speed.md](docs/speed.md).
 
 ![Speed per chip](results/benchmark/chips.png)
 
