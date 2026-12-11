@@ -95,15 +95,17 @@ python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-
 
 ```json
 POST /invocations
-{"instances": [{"id": "t1", "state": {"ticket": "My card was charged twice for order #4411."},
+{"instances": [{"id": "t1", "state": {"ticket": "My card was charged twice for the same order #4411.", "customer_tier": "gold"},
                 "question": {"type": "choice", "instructions": "Which team should handle this ticket?",
-                             "criteria": {"billing": "payments, refunds", "shipping": "delivery", "technical": "app problems"}}}]}
+                             "criteria": {"billing": "payments, refunds, charges", "shipping": "delivery and tracking",
+                                          "technical": "app or website problems"}}}]}
 
 {"predictions": [{"id": "t1", "kind": "choice", "keys": ["billing", "shipping", "technical"],
-                  "probs": [0.993, 0.001, 0.006], "answer": "billing"}]}
+                  "probs": [0.995, 0.001, 0.004], "answer": "billing"}]}
 ```
 
-- Qwen3.5-2B ran as this endpoint on 11 December 2026 (ml.g6e.xlarge, one L40S, us-east-2): InService 9 minutes after it was created, val accuracy 0.836 on 1,024 questions (the training job: 0.836), 91–95 ms for one question per request, and 49–57 questions/s with 16 questions per request (5–6 times the previous TransformersEngine server) and 64 with 128. In us-east-1 no ml.g6e.xlarge or ml.g5.xlarge capacity was available that day.
+- Qwen3.5-2B ran as this endpoint on 11 December 2026 (ml.g6e.xlarge, one L40S, us-east-2): InService 9 minutes after it was created, val accuracy 0.836 on 1,024 questions (the training job: 0.836), 91–95 ms for one question per request, and 49–57 questions/s with 16 questions per request (5–6 times the previous TransformersEngine server) and 64 with 128. The response above is from that endpoint.
+- The base model (or merged model) must be in the endpoint's region; the checkpoint can be anywhere. Endpoint capacity is only known after creation: in us-east-1 no ml.g6e.xlarge or ml.g5.xlarge was available that day, so deploy in another region (us-east-2 had capacity at once). The host image defaults to one with NVIDIA driver 580, which the CUDA 13 vLLM image needs (`--ami-version`).
 - Gemma-4-31B-it has not been deployed as an endpoint yet. The same vLLM server on one H100 takes 57 ms per decision at 512 prompt tokens and answers 25 OpenDecisions questions/s, so an ml.p5.48xlarge with 8 replicas would answer about 200 per second ([docs/speed.md](docs/speed.md)).
 - Request format, server options and limits: [docs/sagemaker.md](docs/sagemaker.md#inference).
 
