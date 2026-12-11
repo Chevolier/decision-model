@@ -24,7 +24,7 @@ venv/
 /outputs/
 /output/
 /results/*
-!/results/speed/
+!/results/benchmark/
 /logs/
 /wandb/
 *.safetensors

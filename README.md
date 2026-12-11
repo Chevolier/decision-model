@@ -30,24 +30,22 @@ scripts/fetch_jeff_data.sh train                               # DecisionBank (1
 python3 -I scripts/make_jeff_val.py --bank data/train/DecisionBank/data/DecisionBank-625k --out data/val/DecisionBank-heldout
 python3 scripts/jeff_to_swift.py --out data/jeff_swift --train_only
 aws s3 cp --recursive data/jeff_swift $B/data/jeff_swift/
-aws s3 sync ~/models/Qwen3.5-2B $B/models/Qwen3.5-2B/
+aws s3 sync ~/models/gemma-4-31B-it $B/models/gemma-4-31B-it/       # base model (62 GB)
 DOCKER="sudo docker" sagemaker/build_and_push.sh v3          # -> ECR decision-model-sagemaker:v3 in us-east-1 and us-east-2
 
 python sagemaker/submit_training_job.py --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
-    --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/Qwen3.5-2B/" \
+    --model-s3 "s3://sagemaker-{region}-{account}/decision-model/models/gemma-4-31B-it/" \
     --data-s3  "s3://sagemaker-{region}-{account}/decision-model/data/jeff_swift/" \
-    --instance-type us-east-1/ml.p5.48xlarge:16,us-east-1/ml.p4de.24xlarge:16 --race -- --group_by_length true
+    --instance-type us-east-1/ml.p5.48xlarge:4,us-east-1/ml.p4de.24xlarge:4 --race --job-name decision-gemma4-31b \
+    -- --group_by_length true --max_steps 1500 --warmup_steps 250 \
+    --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' --learning_rate 2e-5 --loss_type scoring \
+    --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'
 ```
 
 - Checkpoints sync to `$B/jobs/<job>/checkpoints/` during training. After a spot interruption the job resumes from the latest one.
-- Arguments after `--` go to `swift sft`. For the best Gemma-4-31B-it recipe, point `--model-s3` at Gemma-4-31B-it, use 4 questions per GPU on 80 GB GPUs, and add:
-
-  ```bash
-  -- --group_by_length true --max_steps 1500 --warmup_steps 250 --lr_scheduler_kwargs '{"num_decay_steps": 100, "decay_type": "cosine"}' \
-     --learning_rate 2e-5 --loss_type scoring \
-     --target_regex '^model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)$'
-  ```
-- Measured on SageMaker: Qwen3.5-2B on `ml.p4de.24xlarge` (8× A100), 800 steps in 39 minutes, val accuracy 0.646 → 0.834. Gemma-4-31B-it has not been run as a SageMaker job yet.
+- `:4` in `--instance-type` is the number of questions per GPU (4 for the 31B model on 80 GB GPUs); gradient accumulation keeps 192 questions per step.
+- Arguments after `--` go to `swift sft`. These are the best Gemma-4-31B-it recipe (the Jeff 1.1 schedule, cross-entropy only; the results use step 800), with LoRA restricted to the language model: Gemma 4 loads its vision tower too.
+- The 31B results were trained with this recipe on an 8× H200 GPU host with the repository's training image (`scripts/run_jeff_experiment.sh`, about 9.5 s per step); Gemma-4-31B-it has not been run as a SageMaker job yet.
 - Instance quotas, monitoring, recipe overrides and outputs: [docs/sagemaker.md](docs/sagemaker.md). The recipe in detail: [docs/training.md](docs/training.md).
 
 ## Inference on SageMaker
@@ -55,12 +53,12 @@ python sagemaker/submit_training_job.py --image "{account}.dkr.ecr.{region}.amaz
 Deploy a checkpoint as a real-time endpoint and send Jev-style questions:
 
 ```bash
-python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 \
+python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 \
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker:v3" \
-    --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ --base-model-s3 $B/models/Qwen3.5-2B/ \
-    --instance-type ml.g6e.xlarge
-python sagemaker/test_endpoint.py --endpoint decision-qwen35-2b --region us-east-1     # examples, error handling, latency
-python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete
+    --checkpoint-s3 $B/jobs/<job>/checkpoints/run/checkpoint-800/ --base-model-s3 $B/models/gemma-4-31B-it/ \
+    --instance-type <ml instance with one GPU of 80 GB or more> --max-batch-size 2
+python sagemaker/test_endpoint.py --endpoint decision-gemma4-31b --region us-east-1    # examples, error handling, latency
+python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --delete   # endpoints bill by the hour
 ```
 
 ```json
@@ -74,8 +72,7 @@ POST /invocations
 ```
 
 - The endpoint runs the same code as the offline evaluation, so it returns the same probabilities.
-- Measured with the Qwen3.5-2B checkpoint on one `ml.g6e.xlarge` (L40S): 95 ms per single question, about 9 questions/s in batches of 16.
-- Gemma-4-31B-it (62 GB of bf16 weights) fits on one 80 GB GPU with `--max-batch-size 2`. With the server's engine (ms-swift TransformersEngine) on one H100: 167 ms per decision at 512 prompt tokens and 6.5 OpenDecisions questions/s (measured on a GPU host; not yet deployed as an endpoint). vLLM on the same GPU is about 4 times faster ([below](#speed-and-cost-per-chip)). Details: [docs/sagemaker.md](docs/sagemaker.md#speed-of-gemma-4-31b-it-on-h100).
+- Gemma-4-31B-it (62 GB of bf16 weights) fits on one 80 GB GPU with `--max-batch-size 2`. No 31B endpoint has been created yet: on an instance with several GPUs the server splits the model over them, which fails today ([docs/sagemaker.md](docs/sagemaker.md#limits)), so the endpoint needs an instance with a single GPU of 80 GB or more. With the server's engine (ms-swift TransformersEngine) on one H100: 167 ms per decision at 512 prompt tokens and 6.5 OpenDecisions questions/s (measured on a GPU host; not yet deployed as an endpoint). vLLM on the same GPU is about 4 times faster ([below](#speed-and-cost-per-chip)). Details: [docs/sagemaker.md](docs/sagemaker.md#speed-of-gemma-4-31b-it-on-h100).
 - Request format and server options: [docs/sagemaker.md](docs/sagemaker.md#inference).
 
 ## Inference on AWS Trainium2
@@ -109,7 +106,7 @@ The merged Gemma-4-31B-it decision model, one full model per chip (nothing split
 - The Trainium2 row is the existing Trainium2 measurement (concurrency 1–8); its stress test is still to be run.
 - Method, latency against prompt length, the stress test up to 512 concurrent requests, and prices: [docs/speed.md](docs/speed.md).
 
-![Speed per chip](results/speed/chips.png)
+![Speed per chip](results/benchmark/chips.png)
 
 ## Documentation
 
@@ -131,7 +128,7 @@ The merged Gemma-4-31B-it decision model, one full model per chip (nothing split
 | `scripts/` | data preparation, the training launcher, evaluation and scoring |
 | `sagemaker/` | the SageMaker image, training entry point, inference server, job submission, deployment and test |
 | `neuron/` | Trainium2 serving: the Gemma 4 model for vLLM Neuron, server script, client, benchmark and stress test (also used on GPUs), LoRA merge, measured results |
-| `results/speed/` | speed measurements per chip (`bench.json`, `stress.json`), the comparison figure and tables |
+| `results/benchmark/` | speed measurements per chip (`bench.json`, `stress.json`), the comparison figure and tables |
 | `decision_records/` | conversion of Jev requests into ms-swift decision records, with [decider](https://github.com/Mapika/decider)'s Jev prompt mapping (`jev_mapping.py`, Apache-2.0) |
 | `docker/` | the training and evaluation image |
 | `tests/` | unit tests |

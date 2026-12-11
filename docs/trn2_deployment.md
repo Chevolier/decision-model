@@ -46,7 +46,7 @@ $VENV/bin/python neuron/decision_client.py --model ~/models/gemma-4-31B-it --out
 # 5. the benchmark (latency against prompt length; throughput on OpenDecisions prompts against concurrency)
 $VENV/bin/python neuron/bench_decision.py --model ~/models/gemma-4-31B-it --out outputs/neuron/bench
 #    and the stress test of docs/speed.md (512-token random prompts, concurrency 1 to 512)
-$VENV/bin/python neuron/stress_decision.py --model ~/models/gemma-4-31B-it --out results/speed/trn2 \
+$VENV/bin/python neuron/stress_decision.py --model ~/models/gemma-4-31B-it --out results/benchmark/trn2 \
     --concurrency 1,2,4,8,16,32,64,128,256,512 --tokens 512
 
 # 6. accuracy against a Hugging Face forward on CPU (stop the server first: it needs the host memory)
@@ -179,5 +179,5 @@ It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `t
 - **Prefill batching.** Prefill runs one sequence at a time. Packing several short decisions into one prefill segment would raise throughput, but the plugin does not do it today.
 - **Buckets.** More bucket sizes (for example 384, near the median OpenDecisions prompt) would cut padding further, at the cost of more compilation.
 - **Trained checkpoints.** The merge is verified on a real checkpoint on GPU; serving a merged checkpoint on Trainium2 is not measured yet (see above).
-- **Stress test.** `neuron/stress_decision.py` (random-token prompts, concurrency 1 to 512) has been run on GPUs only ([speed.md](speed.md)); run it here and put the results in `results/speed/trn2/`.
+- **Stress test.** `neuron/stress_decision.py` (random-token prompts, concurrency 1 to 512) has been run on GPUs only ([speed.md](speed.md)); run it here and put the results in `results/benchmark/trn2/`.
 - **Text only.** The vision and audio towers are not served.

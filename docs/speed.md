@@ -20,7 +20,7 @@ clients.
 The Trainium2 numbers are the existing measurements in [neuron/results/](../neuron/results/) (zero-shot weights, which
 cost the same compute as merged weights). They cover concurrency 1–8 on OpenDecisions prompts and have no stress test
 yet. `neuron/stress_decision.py` runs unchanged against the vLLM Neuron server; its results go in
-`results/speed/trn2/` and replace the Trainium2 rows below.
+`results/benchmark/trn2/` and replace the Trainium2 rows below.
 
 ## How to reproduce on a GPU
 
@@ -38,12 +38,12 @@ docker run -d --name vllm_dec --gpus device=0 --ipc=host --network host -v $N:$N
 
 # 3. the benchmarks, from the same image (the client needs transformers and httpx)
 R="docker run --rm --network host -v $N:$N -v $PWD:/repo -w /repo --entrypoint python3 vllm/vllm-openai:v0.32.0 -I"
-$R neuron/bench_decision.py --model $N/models/gemma4-31b-decision --out results/speed/h100
-$R neuron/stress_decision.py --model $N/models/gemma4-31b-decision --out results/speed/h100 \
+$R neuron/bench_decision.py --model $N/models/gemma4-31b-decision --out results/benchmark/h100
+$R neuron/stress_decision.py --model $N/models/gemma4-31b-decision --out results/benchmark/h100 \
     --concurrency 1,2,4,8,16,32,64,128,256,512 --tokens 512
 
 # 4. the figure and the tables below
-python3 -I scripts/plot_stress.py --out results/speed/chips.png --run "H100=results/speed/h100" \
+python3 -I scripts/plot_stress.py --out results/benchmark/chips.png --run "H100=results/benchmark/h100" \
     --run "Trainium2=neuron/results/bench_buckets_128-2048.json" --price "H100=p5.48xlarge (8 GPUs):55.04:8" ...
 ```
 
@@ -58,9 +58,9 @@ numerical noise between GPUs of the 88.9 reported in the [README](../README.md);
 
 ## Results
 
-![Latency against prompt length, throughput and latency against concurrency](../results/speed/chips.png)
+![Latency against prompt length, throughput and latency against concurrency](../results/benchmark/chips.png)
 
-All numbers: [results/speed/](../results/speed/), with the tables in [chips.md](../results/speed/chips.md).
+All numbers: [results/benchmark/](../results/benchmark/), with the tables in [chips.md](../results/benchmark/chips.md).
 
 **Latency of one decision against prompt length** (one request at a time, random token ids, never cached, p50 of 5):
 
@@ -109,7 +109,7 @@ What the numbers say:
   under 0.5 s on H100/H200 for OpenDecisions prompts) and scale out with replicas.
 - **One model per GPU scales linearly.** On a p5en.48xlarge with 8 servers, each at concurrency 8 on 1,000
   OpenDecisions prompts at the same time, every GPU kept its single-GPU speed: 25.4–26.2 questions/s each and 205.7 in
-  total, about 740,000 decisions per hour ([results/speed/h200x8/](../results/speed/h200x8/)).
+  total, about 740,000 decisions per hour ([results/benchmark/h200x8/](../results/benchmark/h200x8/)).
 - **Short prompts.** Below about 256 tokens a GPU decision costs a fixed 26–60 ms. On Trainium2 each prefill segment has
   a fixed cost of about 166 ms.
 

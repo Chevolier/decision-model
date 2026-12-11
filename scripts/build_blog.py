@@ -7,7 +7,7 @@ the AWS China blog (aws.amazon.com/cn/blogs/china): 摘要, 目录, numbered sec
 总结, 参考资料, the China-region disclaimer and 本篇作者.
 
 The numbers come from README.md, docs/evaluation.md, docs/sagemaker.md, docs/trn2_deployment.md and docs/speed.md; the
-speed tables and figure 4 are read from results/speed/ (Trainium2 from neuron/results/ until results/speed/trn2/ exists). Fill DECISIONPIVOT
+speed tables and figure 4 are read from results/benchmark/ (Trainium2 from neuron/results/ until results/benchmark/trn2/ exists). Fill DECISIONPIVOT
 once the DecisionPivot run is scored.
 """
 import argparse
@@ -90,8 +90,8 @@ docker run -d --name vllm_dec --gpus device=0 --ipc=host --network host -v $N:$N
     --port 8000 --dtype bfloat16 --max-model-len 4096 --max-logprobs 64 \
     --logprobs-mode raw_logprobs --enable-prefix-caching \
     --limit-mm-per-prompt '{"image": 0, "audio": 0, "video": 0}'      # 每块 GPU 一个服务、一个端口
-python3 -I neuron/bench_decision.py --model $N/models/gemma4-31b-decision --out results/speed/h100
-python3 -I neuron/stress_decision.py --model $N/models/gemma4-31b-decision --out results/speed/h100 \
+python3 -I neuron/bench_decision.py --model $N/models/gemma4-31b-decision --out results/benchmark/h100
+python3 -I neuron/stress_decision.py --model $N/models/gemma4-31b-decision --out results/benchmark/h100 \
     --concurrency 1,2,4,8,16,32,64,128,256,512 --tokens 512"""
 
 
@@ -184,7 +184,7 @@ def fig_latency(path):
 
 
 # Speed per chip (docs/speed.md): one full model per chip, vLLM 0.32.0 on the GPUs, vLLM Neuron on Trainium2. The
-# Trainium2 entry is the existing measurement (no stress test yet); replace it when results/speed/trn2/ exists.
+# Trainium2 entry is the existing measurement (no stress test yet); replace it when results/benchmark/trn2/ exists.
 CHIPS = [("H100", "h100", BLUE, "o"), ("H200", "h200", NAVY, "s"), ("RTX Pro 6000", "rtxpro6000", GREEN, "^"),
          ("Trainium2", "trn2", ORANGE, "D")]
 # instance, USD per hour, chips per instance, how it is bought (EC2 Linux prices, docs/speed.md#cost-per-million-decisions)
@@ -195,10 +195,10 @@ PRICES = {"H100": [("p5.48xlarge（8 块 H100）", 55.04, 8, "按需"), ("p5.48x
 
 
 def speed_runs():
-    """{chip: {"bench": bench.json, "stress": stress.json or None}} from results/speed (neuron/results for Trainium2)."""
+    """{chip: {"bench": bench.json, "stress": stress.json or None}} from results/benchmark (neuron/results for Trainium2)."""
     out = {}
     for label, key, _, _ in CHIPS:
-        d = REPO / "results" / "speed" / key
+        d = REPO / "results" / "benchmark" / key
         bench = d / "bench.json" if (d / "bench.json").exists() else REPO / "neuron/results/bench_buckets_128-2048.json"
         stress = d / "stress.json"
         out[label] = {"bench": json.loads(bench.read_text()),
@@ -516,7 +516,7 @@ def build(out: Path):
               "SageMaker 端点和 Trainium2 客户端从检查点的 `scoring_head.json` 读取温度；本文最佳检查点（第 800 步）里存的是 T = 1，"
               "部署前需要把拟合的温度写进去。")
     heading(doc, "3.4 实测与经验", 2)
-    bullet(doc, "**训练时间：**本文的 31B 结果是用同一配方在 8× H200 的 GPU 实例上、以同一个镜像训练的，每步约 9.5 秒，一次 1500 步的训练加评测约 5.5 小时；"
+    bullet(doc, "**训练时间：**本文的 31B 结果是用同一配方在 8× H200 的 GPU 实例上训练的（用代码仓库的训练镜像，不是 SageMaker 训练作业），每步约 9.5 秒，一次 1500 步的训练加评测约 5.5 小时；"
                 "31B 模型尚未以 SageMaker 训练作业完整跑完一次。")
     bullet(doc, "**配额与容量：**Service Quotas 控制台显示有配额并不代表 `CreateTrainingJob` 会接受，提交是最可靠的检验，被拒绝的提交不产生费用。"
                 "被接受也不代表有容量：我们的竞速中 p4de 在 4 分钟内开始运行，其他类型等待超过 20 分钟。稳定获得 H100/H200 容量需要提升配额或使用训练计划。")
