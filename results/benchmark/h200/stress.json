@@ -1,7 +1,7 @@
 {
   "config": {
-    "model": "/opt/dlami/nvme/models/gemma4-31b-decision",
-    "out": "/bench/outputs/stress/h200_1gpu",
+    "model": "$N/models/gemma4-31b-decision",
+    "out": "outputs/stress/h200_1gpu",
     "url": "http://localhost:8000",
     "tokens": 512,
     "concurrency": "1,2,4,8,16,32,64,128",

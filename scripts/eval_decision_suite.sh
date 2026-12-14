@@ -24,7 +24,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$MODEL" && -n "$OUT" ]] || { sed -n '2,11p' "$0"; exit 1; }
 IMAGE=${IMAGE:-decision-model:latest}
-MOUNT=${MOUNT:-/home/ec2-user/SageMaker/efs}
+MOUNT=${MOUNT:-$(cd "$REPO/../.." && pwd)}   # must contain the repository and the models
 MODEL=$(realpath "$MODEL"); [[ -n "$ADAPTERS" ]] && ADAPTERS=$(realpath "$ADAPTERS"); mkdir -p "$OUT/preds"; OUT=$(realpath "$OUT")
 DATA=$REPO/data/jeff_swift
 read -r -a SETS <<< "${SETS:-$DATA/val.jsonl $(ls "$DATA"/val_hard.jsonl "$DATA"/extra/*.jsonl 2>/dev/null | tr '\n' ' ') $(ls "$DATA"/eval/*.jsonl | tr '\n' ' ')}"

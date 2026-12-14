@@ -32,7 +32,7 @@ for step in ${EVAL_STEPS:-400 800}; do
         --out "outputs/jeff_eval/$NAME/checkpoint-$step" --batch-size "${EVAL_BATCH:-16}" \
         2>&1 | tee "outputs/jeff_eval/$NAME/checkpoint-$step.log"
     if [[ "${WANDB:-1}" != 0 && -f "$HOME/.netrc" ]] && grep -qs "machine api.wandb.ai" "$HOME/.netrc"; then
-        docker run --rm -v "${MOUNT:-/home/ec2-user/SageMaker/efs}:${MOUNT:-/home/ec2-user/SageMaker/efs}" -w "$REPO" \
+        docker run --rm -v "${MOUNT:=$(cd "$REPO/../.." && pwd)}:$MOUNT" -w "$REPO" \
             -v "$HOME/.netrc:/root/.netrc:ro" -e WANDB_PROJECT="${WANDB_PROJECT:-decider}" \
             ${WANDB_ENTITY:+-e WANDB_ENTITY="$WANDB_ENTITY"} "${IMAGE:-decision-model:latest}" \
             python -I scripts/log_eval_wandb.py --report "outputs/jeff_eval/$NAME/checkpoint-$step/report.json" \

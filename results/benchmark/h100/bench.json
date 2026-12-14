@@ -1,8 +1,8 @@
 {
   "config": {
-    "model": "/opt/dlami/nvme/models/gemma4-31b-decision",
-    "data": "/bench/data/OpenDecisions/opendecisions.jsonl",
-    "out": "/bench/outputs/h100_vllm",
+    "model": "$N/models/gemma4-31b-decision",
+    "data": "data/OpenDecisions/opendecisions.jsonl",
+    "out": "outputs/h100_vllm",
     "url": "http://localhost:8000",
     "top_k": 64,
     "lengths": "128,256,512,1024,2048,4000",

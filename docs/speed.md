@@ -1,14 +1,13 @@
 # Speed and cost per chip: H100, H200, RTX Pro 6000 and Trainium2
 
-The decision model (Gemma-4-31B-it with the merged LoRA of `jeff_gemma4_31b_j11_ce/checkpoint-800`, bf16) served on one
-chip at a time. Each GPU runs a full model in its own vLLM server. On Trainium2 the model is split over the 4 logical
-NeuronCores of one chip (TP=4 at LNC=2, [trn2_deployment.md](trn2_deployment.md)), labelled "Trainium2, 1 chip". One
-more Trainium2 run, "Trainium2, 2 chips", is one server split over two chips (TP=8); it is priced as two chips.
+The decision model (Gemma-4-31B-it with the merged LoRA of `jeff_gemma4_31b_j11_ce/checkpoint-800`, bf16), served on
+one chip at a time. Each GPU runs the full model in its own vLLM server. "Trainium2, 1 chip" splits the model over the
+4 logical NeuronCores of one chip (TP=4 at LNC=2, [trn2_deployment.md](trn2_deployment.md)). "Trainium2, 2 chips" is
+one server over two chips (TP=8), priced as two chips.
 
 A decision is one prefill and one output token: `/v1/completions` with the prompt as token ids, `max_tokens=1` and the
-top-64 log-probabilities. The client applies the letter head on the host. Every chip is measured with the same client
-code (`neuron/bench_decision.py`, `neuron/stress_decision.py`), so the numbers compare the serving stacks, not the
-clients.
+top-64 log-probabilities; the client applies the letter head. All chips use the same client
+(`neuron/bench_decision.py`, `neuron/stress_decision.py`), so the numbers compare serving stacks.
 
 | Chip | Memory | Instance used | Engine |
 |---|---|---|---|
@@ -17,13 +16,10 @@ clients.
 | NVIDIA RTX PRO 6000 Blackwell Server Edition | 96 GB | g7e.4xlarge (one GPU) | vLLM 0.32.0 |
 | AWS Trainium2 | 96 GB | trn2.3xlarge layout (one chip, TP=4); chips 0–1 of a trn2.48xlarge (TP=8) for the two-chip run | vLLM Neuron 0.32.0.1.3.0, the Gemma 4 model in `neuron/gemma4` with prefill packing (8 prompts per step) and an NKI attention kernel for the packed step |
 
-The Trainium2 numbers ([results/benchmark/trn2/](../results/benchmark/trn2/), [trn2_2chip/](../results/benchmark/trn2_2chip/))
-were measured with the same two scripts against `neuron/serve_gemma4_decision.sh`, with zero-shot weights (which cost
-the same compute as merged weights), at concurrency 1–32 for the OpenDecisions sweep (the GPUs at 1–8, where they had
-already reached their plateau), and a 5-minute sustained test per level with `neuron/sustained_decision.py`. They include the optimizations described in
-[trn2_deployment.md](trn2_deployment.md#performance). All runs use BF16 weights and activations, no FP8. The numbers
-from before packing are in `results/benchmark/trn2_segattn/`, and those of the contrib model as shipped in
-`results/benchmark/trn2_baseline/`.
+Trainium2 ([results/benchmark/trn2/](../results/benchmark/trn2/), [trn2_2chip/](../results/benchmark/trn2_2chip/)) ran
+`neuron/serve_gemma4_decision.sh` with zero-shot weights (same compute as merged) and the optimizations in
+[trn2_deployment.md](trn2_deployment.md#performance). All runs are BF16, no FP8. Older Trainium2 runs: before packing
+in `results/benchmark/trn2_segattn/`, the contrib model as shipped in `results/benchmark/trn2_baseline/`.
 
 ## How to reproduce on a GPU
 
@@ -50,14 +46,13 @@ python3 -I scripts/plot_stress.py --out results/benchmark/chips.png --run "H100=
     --run "Trainium2, 1 chip=results/benchmark/trn2" --price "H100=p5.48xlarge (8 GPUs):55.04:8" ...
 ```
 
-`$N` is a local NVMe directory. A server is ready 80–190 s after it starts, including compilation and the CUDA graph
-capture. After the weights (59 GB) the server has 10 GB of KV cache on
-an H100, 25 GB on an RTX Pro 6000, and more on an H200.
+`$N` is a local NVMe directory. A server is ready 80–190 s after start, including compilation and CUDA graph capture.
+After the weights (59 GB) it has 10 GB of KV cache on an H100, 25 GB on an RTX Pro 6000, and more on an H200.
 
-**Accuracy through vLLM.** With the merged checkpoint on one H200, OpenDecisions scores 87.7 at T = 1 (Intelligence
-82.5, Calibration 93.0), the same as the ms-swift evaluation of the unmerged checkpoint (87.68). This also validates
-`merge_lora.py` on a real checkpoint. With the fitted temperatures it scores 88.4 (82.5 / 94.2). That is within the
-numerical noise between GPUs of the 88.9 reported in the [README](../README.md); the H100 rerun gave 88.5.
+**Accuracy through vLLM.** The merged checkpoint on one H200 scores 87.7 on OpenDecisions at T = 1 (Intelligence
+82.5, Calibration 93.0), the same as the ms-swift evaluation of the unmerged checkpoint (87.68), which also validates
+`merge_lora.py`. With the fitted temperatures it scores 88.4 (82.5 / 94.2), within GPU-to-GPU noise of the 88.9 in the
+[README](../README.md); the H100 rerun gave 88.5.
 
 ## Results
 
@@ -77,7 +72,8 @@ All numbers: [results/benchmark/](../results/benchmark/), with the tables in [ch
 
 **Throughput on OpenDecisions prompts** (questions/s, then latency p50 / p99 in ms; 200 questions per level, a
 different slice of a shuffled OpenDecisions for each level; prompts average about 425 tokens). The GPUs were run at
-1–8; the H200's 16 and 32 come from a second run with 400 questions per level, and – marks levels not measured:
+1–8, where they had reached their plateau; the H200's 16 and 32 come from a second run with 400 questions per level
+(`results/benchmark/h200/bench_c16_32.json`), and – marks levels not measured:
 
 | Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---:|---:|---:|---:|---:|
@@ -88,9 +84,9 @@ different slice of a shuffled OpenDecisions for each level; prompts average abou
 | 16 | – | 26.43 (617 / 793) | – | 9.74 (1,611 / 2,391) | 18.25 (880 / 1,149) |
 | 32 | – | 24.72 (1,142 / 2,668) | – | 8.92 (3,402 / 4,350) | 17.49 (1,728 / 2,242) |
 
-**Stress test** (`neuron/stress_decision.py`): 512-token prompts of random token ids, new ids for every request, one
-output token. At each level that many workers send requests back to back, max(200, 8 × concurrency) requests after one
-warm-up wave. Prompt tokens/s, questions/s, then latency p50 / p99 in ms:
+**Stress test** (`neuron/stress_decision.py`): 512-token prompts of fresh random token ids, one output token. At each
+level that many workers send requests back to back, max(200, 8 × concurrency) requests after one warm-up wave. Prompt
+tokens/s, questions/s, then latency p50 / p99 in ms. No request failed.
 
 | Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---:|---:|---:|---:|---:|
@@ -103,12 +99,11 @@ warm-up wave. Prompt tokens/s, questions/s, then latency p50 / p99 in ms:
 | 64 | 10,348, 20.2 (3,380 / 3,562) | 10,220, 20.0 (3,196 / 3,789) | 5,788, 11.3 (5,649 / 6,067) | 3,557, 6.9 (9,208 / 9,272) | 8,371, 16.3 (3,903 / 3,915) |
 | 128 | 10,350, 20.2 (6,445 / 7,271) | 10,172, 19.9 (6,411 / 7,077) | 5,789, 11.3 (11,305 / 11,756) | 3,653, 7.1 (17,909 / 17,983) | 8,004, 15.6 (8,064 / 8,639) |
 
-No request failed.
-
 **Sustained load on Trainium2** (`neuron/sustained_decision.py`): OpenDecisions questions in a closed loop, 5 minutes
-per level after 20 s of warm-up; questions/s and prompt tokens/s over the 5 minutes, latency mean / p50 / p99, and
-questions/s in each minute. The sweeps above run each level for under a minute; under sustained load the chip's power
-management lowers its clock until the speed settles ([results/benchmark/trn2_power/](../results/benchmark/trn2_power/)):
+per level after 20 s of warm-up: questions/s and prompt tokens/s, latency mean / p50 / p99, and questions/s per
+minute. The sweeps above run under a minute per level; under sustained load the chip's power management lowers its
+clock until the speed settles ([results/benchmark/trn2_power/](../results/benchmark/trn2_power/)). The GPUs were not
+run this long; their sweeps were flat from 8 to 128 requests in flight.
 
 | Concurrency | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---|---|
@@ -117,39 +112,29 @@ management lowers its clock until the speed settles ([results/benchmark/trn2_pow
 | 16 | 8.06 q/s, 3,432 tok/s; 1,970 / 2,012 / 2,844 ms; by minute 7.9, 8.2, 8.0, 8.1, 8.2 | 15.57 q/s, 6,636 tok/s; 1,025 / 1,041 / 1,503 ms; by minute 15.6, 15.5, 15.7, 15.7, 15.4 |
 | 32 | 8.01 q/s, 3,407 tok/s; 3,941 / 3,910 / 5,069 ms; by minute 7.7, 8.0, 8.0, 8.1, 8.3 | 15.43 q/s, 6,577 tok/s; 2,060 / 2,056 / 2,661 ms; by minute 15.3, 15.2, 15.8, 15.5, 15.3 |
 
-The GPUs were not run this long; their sweeps above were flat from 8 to 128 requests in flight.
-
 What the numbers say:
-- **A decision is compute-bound.** It is a single prefill with nothing to decode, so the H100 and the H200 (the same
-  compute, more and faster memory) are equally fast. The RTX Pro 6000 runs at about 55% of their speed, and one
-  Trainium2 chip at about 42% in the sweeps (4,462 against 10,300–10,600 prompt tokens/s in the stress test; 39% on
-  OpenDecisions prompts, 9.84 against 25–26 questions/s). Before packing it was 26% and 20%, and with the contrib
-  model as shipped 19% and 14%.
-- **Two Trainium2 chips beat an RTX Pro 6000.** One server over two chips (TP=8) answers 18.25 OpenDecisions questions/s
-  in the sweep against 13.76 (1.33 times), and 15.6 sustained over 5 minutes (1.13 times the RTX Pro 6000's sweep);
-  8,371 prompt tokens/s against 5,789 in the stress test (1.45 times). Its latency is lower from 256 tokens up (82
-  against 103 ms at 512 tokens). It reaches 72% of an H100 on OpenDecisions prompts in the sweep (62% sustained) and 79%
-  in the stress test; at 2,048 and 4,000 tokens it is within 13% of an H100's latency (238 and 448 against 210 and 407 ms).
-- **One Trainium2 chip** reaches 72% of an RTX Pro 6000 in the sweep and 59% sustained (8.1 questions/s).
-- **Each GPU saturates early.** Throughput reaches its plateau at 8–16 requests in flight. Beyond that, extra
-  concurrency only queues: each doubling doubles the latency and adds nothing. Serve at concurrency 4–8 per GPU (p99
-  under 0.5 s on H100/H200 for OpenDecisions prompts) and scale out with replicas.
-- **One model per GPU scales linearly.** On a p5en.48xlarge with 8 servers, each at concurrency 8 on 1,000
-  OpenDecisions prompts at the same time, every GPU kept its single-GPU speed: 25.4–26.2 questions/s each and 205.7 in
-  total, about 740,000 decisions per hour ([results/benchmark/h200x8/](../results/benchmark/h200x8/)).
-- **Short prompts.** Below about 256 tokens a GPU decision costs a fixed 26–60 ms. On Trainium2 a prefill step has a
-  fixed cost of about 78 ms on one chip and 61 ms on two.
-- **Trainium2 gains from concurrency up to 8 requests in flight.** vLLM Neuron prefills one sequence per step; the
-  Gemma 4 model in `neuron/gemma4` packs up to 8 prompts (about 2,048 tokens) into one step, which took one chip from
-  5.15 to 9.84 questions/s in the sweep. Serve it at concurrency 8: more only adds latency.
+- **A decision is compute-bound**: one prefill, nothing to decode. The H100 and the H200 (same compute, more memory)
+  are equally fast; the RTX Pro 6000 runs at about 55% of their speed, one Trainium2 chip at about 40%. Before packing
+  Trainium2 was at 26% (stress) and 20% (OpenDecisions); the contrib model as shipped at 19% and 14%.
+- **Two Trainium2 chips beat an RTX Pro 6000** in every throughput test, sustained included, with lower latency from 256 tokens
+  up. They reach 72% of an H100 on OpenDecisions prompts (62% sustained) and come close to its latency on long prompts.
+- **Each GPU saturates at 8–16 requests in flight**; beyond that, latency doubles with each doubling of concurrency.
+  Serve at concurrency 4–8 per GPU and scale out with replicas.
+- **One model per GPU scales linearly.** On a p5en.48xlarge, 8 servers at concurrency 8, each on 1,000 OpenDecisions
+  prompts at the same time, kept their single-GPU speed: 25.4–26.2 questions/s each, 205.7 in total, about 740,000
+  decisions per hour ([results/benchmark/h200x8/](../results/benchmark/h200x8/)).
+- **Short prompts have a fixed cost** below about 256 tokens: about 78 ms per prefill step on one Trainium2 chip and
+  61 ms on two.
+- **Serve Trainium2 at concurrency 8.** vLLM Neuron prefills one sequence per step; the Gemma 4 model in
+  `neuron/gemma4` packs up to 8 prompts (about 2,048 tokens) into one step, which took one chip from 5.15 to 9.84
+  questions/s in the sweep. More concurrency only adds latency.
 
 ## Cost per million decisions
 
-The best measured throughput on OpenDecisions prompts, from the tables above, priced at the EC2 Linux rates; for
-Trainium2 also the sustained throughput (concurrency 16, 5 minutes). On-demand prices are from the public price list
-for us-east-1 and us-east-2, which charge the same; the list was read on 9 and 11 December 2026. Trn2 has no on-demand
-price; it is sold through EC2 Capacity Blocks for ML, and the price is the 24-hour quote of 10 December 2026, which
-varies with time and duration.
+Best measured OpenDecisions throughput from the tables above, at EC2 Linux rates; for Trainium2 also the sustained
+throughput (concurrency 16, 5 minutes). On-demand prices are from the public price list for us-east-1 and us-east-2
+(the same), read on 9 and 11 December 2026. Trn2 has no on-demand price: it is sold as EC2 Capacity Blocks for ML, and
+the price is the 24-hour quote of 10 December 2026, which varies with time and duration.
 
 | Chip | Instance | USD per hour | Per chip | Decisions per hour per chip | USD per 1M decisions |
 |---|---|---:|---:|---:|---:|
@@ -162,15 +147,13 @@ varies with time and duration.
 | Trainium2, 2 chips, sweep | two chips at the trn2.3xlarge rate (one server, TP=8) | $4.48 | $2.24 | 32,850 | **$68** |
 | Trainium2, 2 chips, sustained | the same | $4.48 | $2.24 | 28,026 | **$80** |
 
-- The three GPUs cost about the same per decision, $76–85 on demand. The H100 is the cheapest because it is as fast as
-  the H200 and costs less.
-- The RTX Pro 6000 is the cheapest per hour. g7e.2xlarge ($3.36 per hour) has the same GPU with fewer vCPUs and 64 GiB
-  of host memory. It would cost $68 per million decisions at the same speed, but it has not been measured.
-- Trainium2 costs about as much per decision as the GPUs: $63–68 in the sweeps and $77–80 sustained, against $66 for an
-  H100 on a Capacity Block and $76–85 for the GPUs on demand ($121 before packing, $170 with the contrib model as
-  shipped). The chip is 1.8–3.5 times cheaper per hour and 1.7–3.2 times slower sustained. Two chips per server cost
-  about the same per decision as one and halve the latency; serve one server per chip for cost, two for latency.
-- The two-chip run used chips 0–1 of a trn2.48xlarge and is priced per chip at the trn2.3xlarge rate. A trn2.48xlarge
-  (16 chips) can run eight such servers, or sixteen one-chip servers; this was not measured.
+- The GPUs cost about the same per decision; the H100 is the cheapest, as fast as the H200 for less. A g7e.2xlarge
+  ($3.36 per hour, the RTX Pro 6000 with fewer vCPUs and 64 GiB of host memory) would cost $68 per million at the same
+  speed; it has not been measured.
+- Trainium2 costs about as much per decision as the GPUs ($121 before packing, $170 with the contrib model as shipped):
+  the chip is 1.8–3.5 times cheaper per hour and 1.7–3.2 times slower sustained. Two chips per server cost about the
+  same per decision as one and halve the latency: one server per chip for cost, two for latency.
+- The two-chip run used chips 0–1 of a trn2.48xlarge. A trn2.48xlarge (16 chips) could run eight such servers, or
+  sixteen one-chip servers; this was not measured.
 - These are EC2 prices. SageMaker real-time endpoints (`ml.*` instances) are priced separately; they run the same
   vLLM server and client code path ([sagemaker.md](sagemaker.md#inference)).

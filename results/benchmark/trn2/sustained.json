@@ -1,8 +1,8 @@
 {
   "config": {
-    "model": "/mnt/nvme/models/gemma-4-31B-it",
-    "data": "/mnt/nvme/Strands-Decider/data/OpenDecisions/opendecisions.jsonl",
-    "out": "/mnt/nvme/results/1chip_sustained",
+    "model": "$N/models/gemma-4-31B-it",
+    "data": "data/OpenDecisions/opendecisions.jsonl",
+    "out": "outputs/1chip_sustained",
     "url": "http://localhost:8000",
     "top_k": 64,
     "concurrency": "1,8,16,32",

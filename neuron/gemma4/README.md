@@ -7,7 +7,8 @@ uses Q/K/V RMS norms, a per-layer scalar, four norms per layer, GeGLU, scaled em
 softcapping.
 
 This folder serves the text decoder in BF16 with vLLM on AWS Trainium2 through the `vllm-neuron` plugin, on one `trn2.3xlarge`
-(one Trainium2 chip, TP=4). Vision and audio towers are not implemented.
+(one Trainium2 chip, TP=4). Vision and audio towers are not implemented. Changes made in this repository's copy are listed in
+[NOTICE](NOTICE).
 
 > **Note:** Contrib models are community contributions and may have limited testing or performance optimization compared to the
 > officially-supported models under `vllm_neuron/model/`. The compatibility matrix below records exactly what was tested.
@@ -21,7 +22,7 @@ single-chip TP=4 configuration, the vLLM Neuron 0.29 model interface, the paged 
 ## Usage
 
 Use a Neuron environment with `vllm-neuron` 0.29.0.1.2.0, for example the Neuron Deep Learning Container
-`public.ecr.aws/neuron/pytorch-inference-vllm-neuronx:0.29.0.1.2.0-neuronx-py314-sdk2.33.0-ubuntu26.04`, then install this model.
+`public.ecr.aws/neuron/pytorch-inference-vllm-neuronx:0.29.0.1.2.0-neuronx-py314-sdk2.33.0-ubuntu26.04`, and install this model.
 The install adds a `vllm.general_plugins` entry point that registers Gemma 4 in every vLLM process:
 
 ```bash
@@ -57,19 +58,17 @@ vllm serve google/gemma-4-31B-it \
     }'
 ```
 
-Engine start, including compilation, took 323 s with `--max-num-seqs 1` and `"num_seqs_buckets": [1]`, and 460 to 467 s with the
-configuration above (engine initialization time in the vLLM log, on a `trn2.3xlarge`). The settings:
-
-- **`--tensor-parallel-size 4`**: the BF16 weights are about 62 GB. At TP=2 that is 31 GB per rank, which is more than the 24 GB
-  of HBM of one logical core (96 GB over 4 cores at LNC=2). Other TP degrees were not tried.
-- **`--max-num-batched-tokens 512` and `num_batched_tokens_buckets: [512]`**: prompts are prefilled in 512-token segments.
-- **`--max-num-seqs 4` and `num_seqs_buckets: [1, 4]`**: up to four sequences per decode step, with one decode graph for a single
-  sequence and one for four.
-- **`--no-async-scheduling` and `enable_structured_outputs`**: with asynchronous scheduling on, a JSON-schema request returned
-  HTTP 500 in our tests.
+- **`--tensor-parallel-size 4`**: the BF16 weights are about 62 GB, so TP=2 would need 31 GB per rank, more than the 24 GB of HBM
+  of one logical core (96 GB over 4 cores at LNC=2). Other TP degrees were not tried.
+- **`--max-num-batched-tokens 512`, `num_batched_tokens_buckets: [512]`**: prompts are prefilled in 512-token segments.
+- **`--max-num-seqs 4`, `num_seqs_buckets: [1, 4]`**: up to four sequences per decode step, with decode graphs for one and four.
+- **`--no-async-scheduling`, `enable_structured_outputs`**: with asynchronous scheduling, a JSON-schema request returned HTTP 500.
 - **`all_greedy`**: on-device greedy sampling.
 
-Then send a request:
+Engine start, including compilation (engine initialization time in the vLLM log), took 460 to 467 s with this configuration and
+323 s with `--max-num-seqs 1` and `"num_seqs_buckets": [1]`.
+
+Send a request:
 
 ```bash
 curl http://localhost:8000/v1/chat/completions \
@@ -127,16 +126,16 @@ vLLM Neuron 0.29.0.1.2.0, transformers 5.17.0), with only this folder installed.
 | Prefix caching | ✅ |
 | BF16 | ✅ |
 | Tensor parallelism | ✅ TP=4 (other values not tested) |
-| Several sequences per server (`--max-num-seqs` 4) | ✅ outputs identical to single-request decoding; 1.56x aggregate throughput at 4 clients (see Performance) |
-| FP8 KV cache | ❌ the plugin rejects `--kv-cache-dtype fp8` with prefix caching because segmented prefill cannot read a non-packed FP8 cache, and the packed layout is not implemented for this model |
-| FP8 weights (compressed-tensors checkpoints) | ❌ not implemented; see the TODO below |
+| Several sequences per server (`--max-num-seqs` 4) | ✅ outputs identical to single-request decoding; 1.56x aggregate throughput at 4 clients |
+| FP8 KV cache | ❌ the plugin rejects `--kv-cache-dtype fp8` with prefix caching: segmented prefill cannot read a non-packed FP8 cache, and the packed layout is not implemented for this model |
+| FP8 weights (compressed-tensors checkpoints) | ❌ not implemented (see TODO) |
 | Vision and audio inputs | ❌ |
 
 ## Accuracy
 
-Greedy tokens from the full model on Neuron were compared with the Hugging Face reference (transformers 5.17, CPU, BF16), teacher-forced
-on the Neuron-generated sequence: the margin is the reference's best logit minus its logit for the Neuron token. Across 72 generated
-tokens on three prompts, every Neuron token was the reference's argmax (margin 0.000).
+Greedy Neuron tokens were compared with the Hugging Face reference (transformers 5.17, CPU, BF16), teacher-forced on the
+Neuron-generated sequence. The margin is the reference's best logit minus its logit for the Neuron token. Across 72 generated tokens
+on three prompts, every Neuron token was the reference's argmax (margin 0.000).
 
 | Prompt tokens | Covers | Argmax agreement |
 |---|---|---|
@@ -146,11 +145,10 @@ tokens on three prompts, every Neuron token was the reference's argmax (margin 0
 
 ## Performance
 
-Measured on one `trn2.3xlarge` (TP=4, LNC=2, BF16), SDK 2.33, vLLM Neuron 0.29.0.1.2.0, greedy decoding, synchronous scheduling, with the
-server configuration shown under Usage. Prompts are random tokens (no prefix reuse); `c` is the number of concurrent clients. TPOT is the
-time per output token after the first one.
+One `trn2.3xlarge` (TP=4, LNC=2, BF16), SDK 2.33, vLLM Neuron 0.29.0.1.2.0, greedy decoding, synchronous scheduling, the server
+configuration under Usage. Prompts are random tokens (no prefix reuse). TPOT is the time per output token after the first.
 
-**One client (`c=1`)**
+**One client**
 
 | Input / output tokens | TTFT p50 | TPOT p50 | Decode tokens/s |
 |---|---|---|---|
@@ -158,11 +156,11 @@ time per output token after the first one.
 | 4096 / 128 | 3.30 s | 47.5 ms | 21.1 |
 | 8192 / 256 | 6.60 s | 48.0 ms | 20.8 |
 
-TPOT stayed between 47.1 and 48.0 ms for prompts from 85 to 11,395 tokens. Prefill ran at about 1.2k tokens/s. A strict JSON-schema request
-had a TPOT of 48.9 ms against 47.7 ms without a constraint (60 integers, valid JSON).
+TPOT stayed between 47.1 and 48.0 ms for prompts of 85 to 11,395 tokens. Prefill ran at about 1.2k tokens/s. A strict JSON-schema
+request had a TPOT of 48.9 ms, against 47.7 ms unconstrained (60 integers, valid JSON).
 
-**Several clients.** Greedy outputs of four requests decoded together were identical to the same requests decoded alone. Aggregate
-decode throughput with 128 new tokens per client:
+**Several clients** (128 new tokens per client). Greedy outputs of four requests decoded together were identical to those decoded
+alone.
 
 | Clients | Aggregate tokens/s | Per client |
 |---|---|---|
@@ -170,17 +168,17 @@ decode throughput with 128 new tokens per client:
 | 2 | 26.3 | 13.2 |
 | 4 | 31.1 | 7.8 |
 
-Throughput grows less than linearly: the decode step took about 50 ms with one sequence and about 129 ms with four. The cause was not
-investigated. The plugin prefills one sequence at a time (its log says Neuron only supports chunking prefills with batch size 1), and with
-four clients the TTFT p50 was 2.1 s, 8.2 s and 16.4 s for 1k, 4k and 8k input tokens.
+Throughput grows less than linearly: the decode step took about 50 ms with one sequence and about 129 ms with four (cause not
+investigated). The plugin prefills one sequence at a time (its log says Neuron only supports chunking prefills with batch size 1);
+with four clients the TTFT p50 was 2.1 s, 8.2 s and 16.4 s for 1k, 4k and 8k input tokens.
 
-**Asynchronous scheduling.** With `--async-scheduling` and no structured output, TPOT for a single client was 38.9 ms (25.7 tokens/s)
-against 48.8 ms with synchronous scheduling. With asynchronous scheduling on, a JSON-schema request returned HTTP 500.
+**Asynchronous scheduling.** With `--async-scheduling` and no structured output, single-client TPOT was 38.9 ms (25.7 tokens/s),
+against 48.8 ms synchronous. JSON-schema requests then return HTTP 500.
 
-**Strict JSON with a long prompt.** With a ~9.4k-token prompt, JSON-schema output and greedy decoding, 8 of 10 requests returned valid JSON.
-In the two invalid ones the output continued with newlines and spaces after the first field until `max_tokens` was reached. For one of
-them, a Hugging Face forward pass over the Neuron-generated tokens preferred the same token at every position that the grammar did not
-force; at the point where the output stopped, its logit for a newline was 28.4 and for a comma 1.1. Mitigations were not tested.
+**Strict JSON with a long prompt** (~9.4k tokens, greedy): 8 of 10 requests returned valid JSON. In the other two the output
+continued with newlines and spaces after the first field until `max_tokens`. For one of them, a Hugging Face forward pass over the
+Neuron tokens preferred the same token at every position the grammar did not force; where the output stopped, its logit for a
+newline was 28.4 and for a comma 1.1. Mitigations were not tested.
 
 ## Example Checkpoints
 
@@ -188,11 +186,7 @@ force; at the point where the output stopped, its logit for a newline was 28.4 a
 
 ## Testing
 
-Install the package first, so that TP worker processes register the model:
-
-```bash
-pip install -e contrib/models/gemma4
-```
+Install the package first (see Usage), so that TP worker processes register the model.
 
 CPU tests (no Neuron hardware; the NKI simulator covers the KV-cache kernels):
 
@@ -200,8 +194,8 @@ CPU tests (no Neuron hardware; the NKI simulator covers the KV-cache kernels):
 VLLM_NEURON_CPU_MODE=1 NKI_SIMULATOR=1 pytest contrib/models/gemma4/test/unit/ -v
 ```
 
-The integration test serves the checkpoint on a `trn2.3xlarge` and checks a factual answer, greedy determinism, a long prompt, and strict
-JSON output:
+The integration test serves the checkpoint on a `trn2.3xlarge` and checks a factual answer, greedy determinism, a long prompt and
+strict JSON output:
 
 ```bash
 NEURON_LOGICAL_NC_CONFIG=2 NEURON_SKIP_EFA_AFFINITY=1 pytest contrib/models/gemma4/test/integration/test_model.py \

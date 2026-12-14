@@ -1,8 +1,8 @@
 {
   "config": {
-    "model": "/mnt/nvme/models/gemma-4-31B-it",
-    "data": "/mnt/nvme/Strands-Decider/data/OpenDecisions/opendecisions.jsonl",
-    "out": "/mnt/nvme/results/tp8_pack8b",
+    "model": "$N/models/gemma-4-31B-it",
+    "data": "data/OpenDecisions/opendecisions.jsonl",
+    "out": "outputs/tp8_pack8b",
     "url": "http://localhost:8000",
     "top_k": 64,
     "lengths": "128,256,512,1024,2048,4000",

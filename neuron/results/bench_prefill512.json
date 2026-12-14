@@ -1,7 +1,7 @@
 {
   "config": {
     "model": "~/models/gemma-4-31B-it",
-    "data": "~/decision-model/data/OpenDecisions/opendecisions.jsonl",
+    "data": "data/OpenDecisions/opendecisions.jsonl",
     "out": "outputs/neuron/bench_p512",
     "url": "http://localhost:8000",
     "top_k": 64,

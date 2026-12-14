@@ -1,7 +1,8 @@
 # Gemma 4 on vLLM Neuron: implementation notes and a debugging story
 
-How the model is built, and why decode time grew with the size of the KV cache before it was fixed. The second half is a checklist for
-porting other models that mix layer shapes. All numbers are from a `trn2.3xlarge` (TP=4, LNC=2, BF16) with vLLM Neuron 0.29.0.1.2.0.
+How the model is built, why decode time grew with the KV cache size before it was fixed, and a checklist for porting other models
+that mix layer shapes. All numbers are from a `trn2.3xlarge` (TP=4, LNC=2, BF16) with vLLM Neuron 0.29.0.1.2.0. The files added
+since (prefill attention, packing, fused QKV) are listed in [../NOTICE](../NOTICE).
 
 ## Files
 
@@ -28,9 +29,9 @@ porting other models that mix layer shapes. All numbers are from a `trn2.3xlarge
 
 ## The KV cache: one flat tensor per shared buffer
 
-vLLM's hybrid KV-cache manager put the sliding and global layers on one buffer in our runs. The runner binds each layer's K and V as views
-of that buffer, so the two layer types see the same bytes with different shapes (`[N, 4, 32, 256]` and `[N, 1, 64, 512]`, for blocks of 32
-and 64 tokens). The model therefore:
+vLLM's hybrid KV-cache manager put the sliding and global layers on one buffer in our runs. The runner binds each layer's K and V as
+views of it, so the two layer types see the same bytes with different shapes (`[N, 4, 32, 256]` and `[N, 1, 64, 512]`, for blocks of
+32 and 64 tokens). The model therefore:
 
 1. builds **one** flat tensor per shared buffer, keyed on the bytes of the buffer and not on the layer's own shape, so every layer on the
    buffer gets the same object (`_flat_kv`);
@@ -41,16 +42,16 @@ and 64 tokens). The model therefore:
 4. maps padded slots (`-1`) to the null block with `paged_slot_indices`. A plain `slot // block_size` sends slot -1 to the last block of
    the cache.
 
-In one experiment, replacing the gather kernel with a static slice of the cache in torch (in a graph that also writes the cache through
-the kernel) took a 6-layer build from 12.8 to 105.7 ms per token. The decode path therefore reads the cache only through kernels.
+Replacing the gather kernel with a static torch slice of the cache (in a graph that also writes the cache through the kernel) took a
+6-layer build from 12.8 to 105.7 ms per token, so decode reads the cache only through kernels.
 
 ## Debugging story: decode time grew with the KV cache size
 
-**Symptom.** The full model gave correct answers but needed about 840 ms per decode token. A host profile put the time inside the compiled
-graph. On a 6-layer build the time followed the number of KV blocks: 99.2 ms at 1300 blocks and 27.2 ms at 450. Removing the cache write
-brought it to 12.7 ms.
+**Symptom.** The full model gave correct answers but needed about 840 ms per decode token, all inside the compiled graph (host
+profile). On a 6-layer build the time followed the number of KV blocks (see Result below); removing the cache write brought it to
+12.7 ms.
 
-**Hypotheses that were tested and did not explain it:**
+**Hypotheses tested that did not explain it:**
 
 | Hypothesis | Test | Result |
 |---|---|---|
@@ -61,13 +62,11 @@ brought it to 12.7 ms.
 | Reads must be ordered after the write | read the original cache, ordered with a token | 86.2 ms |
 | Passing the whole `[2, ...]` tensor, or a flat one | whole or flat operand | write-back merges went from 12 to 6 per step, not to 0 |
 
-**What it was.** The device profile showed HBM traffic dominated by twelve ops of the form `select(mask, pad(x), base)`, about 2 GB each
-(6 layers times K and V). With `TORCH_LOGS=aot_graphs`, each cache write was followed by `pad`, `arange(<size of the whole buffer>)`, a
-comparison and a `where`. AOTAutograd merged the two overlapping views into one synthetic base and regenerated each view from it (see the
-CPU reproduction below). Every write through a view became an `as_strided_scatter` into the base, which lowered to that
-`pad + arange + where` over the entire buffer.
-
-A plain-PyTorch reproduction on CPU (`aot_function` with `keep_inference_input_mutations=True`):
+**What it was.** HBM traffic in the device profile was dominated by twelve ops of the form `select(mask, pad(x), base)`, about 2 GB
+each (6 layers times K and V). With `TORCH_LOGS=aot_graphs`, each cache write was followed by `pad`, `arange(<size of the whole
+buffer>)`, a comparison and a `where`. AOTAutograd had merged the two overlapping views into one synthetic base and regenerated each
+view from it, so every write through a view became an `as_strided_scatter` into the base, lowered to that `pad + arange + where` over
+the entire buffer. A plain-PyTorch reproduction on CPU (`aot_function` with `keep_inference_input_mutations=True`):
 
 | Inputs | Graph arguments | Write-back ops |
 |---|---|---|
@@ -75,8 +74,8 @@ A plain-PyTorch reproduction on CPU (`aot_function` with `keep_inference_input_m
 | two overlapping views, different shapes | 1 (merged) | `as_strided_scatter`, `scatter` |
 | one input (view or not) | 1 | `copy_` |
 
-A reference model on the same stack (Llama 3.2 1B, which updates its cache inside the attention kernel) had no buffer-sized
-`arange` or `where` in any of its graphs, and its graphs ended with direct `copy_` into separate K and V arguments.
+A reference model on the same stack (Llama 3.2 1B, which updates its cache inside the attention kernel) had no buffer-sized `arange`
+or `where` in its graphs, which ended with direct `copy_` into separate K and V arguments.
 
 **Result** (6-layer build, 3 repetitions each, greedy-token hash unchanged):
 
@@ -84,8 +83,6 @@ A reference model on the same stack (Llama 3.2 1B, which updates its cache insid
 |---|---|---|
 | 1300 | 99.2 ms/token | 12.8 ms/token |
 | 450 | 27.2 ms/token | 12.7 ms/token |
-
-Between 450 and 1300 blocks the time after the change was the same.
 
 ## Checklist for the next port with layers of different shapes
 
