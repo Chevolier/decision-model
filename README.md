@@ -163,7 +163,7 @@ The merged Gemma-4-31B-it decision model, one full model per chip (and one Train
 | H100 (p5.48xlarge, one GPU) | vLLM 0.32.0 | 57 ms | 25.3 | 10,578 | $76 on demand |
 | H200 (p5en.48xlarge, one GPU) | vLLM 0.32.0 | 56 ms | 25.8 | 10,283 | $85 on demand |
 | RTX Pro 6000 (g7e.4xlarge) | vLLM 0.32.0 | 103 ms | 13.8 | 5,789 | $81 on demand |
-| Trainium2 (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 134 ms | 9.8 (8.1) | 4,462 | $63 ($77), Capacity Block |
+| Trainium2, 1 chip (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 134 ms | 9.8 (8.1) | 4,462 | $63 ($77), Capacity Block |
 | Trainium2, 2 chips (one server, TP=8) | vLLM Neuron 0.32.0.1.3.0 | 82 ms | 18.3 (15.6) | 8,371 | $68 ($80), Capacity Block |
 
 - A decision is one prefill, so it is compute-bound: the H100 and H200 are equally fast. Each GPU saturates at 8–16 requests in flight, and beyond that latency only grows.

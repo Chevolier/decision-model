@@ -2,8 +2,8 @@
 
 The decision model (Gemma-4-31B-it with the merged LoRA of `jeff_gemma4_31b_j11_ce/checkpoint-800`, bf16) served on one
 chip at a time. Each GPU runs a full model in its own vLLM server. On Trainium2 the model is split over the 4 logical
-NeuronCores of one chip (TP=4 at LNC=2, [trn2_deployment.md](trn2_deployment.md)), which is still one chip. One more
-Trainium2 run, "Trainium2, 2 chips", is one server split over two chips (TP=8); it is priced as two chips.
+NeuronCores of one chip (TP=4 at LNC=2, [trn2_deployment.md](trn2_deployment.md)), labelled "Trainium2, 1 chip". One
+more Trainium2 run, "Trainium2, 2 chips", is one server split over two chips (TP=8); it is priced as two chips.
 
 A decision is one prefill and one output token: `/v1/completions` with the prompt as token ids, `max_tokens=1` and the
 top-64 log-probabilities. The client applies the letter head on the host. Every chip is measured with the same client
@@ -47,7 +47,7 @@ $R neuron/stress_decision.py --model $N/models/gemma4-31b-decision --out results
 
 # 4. the figure and the tables below
 python3 -I scripts/plot_stress.py --out results/benchmark/chips.png --run "H100=results/benchmark/h100" \
-    --run "Trainium2=results/benchmark/trn2" --price "H100=p5.48xlarge (8 GPUs):55.04:8" ...
+    --run "Trainium2, 1 chip=results/benchmark/trn2" --price "H100=p5.48xlarge (8 GPUs):55.04:8" ...
 ```
 
 `$N` is a local NVMe directory. A server is ready 80–190 s after it starts, including compilation and the CUDA graph
@@ -72,13 +72,13 @@ All numbers: [results/benchmark/](../results/benchmark/), with the tables in [ch
 | H100 | 35 ms | 37 ms | 57 ms | 111 ms | 210 ms | 407 ms |
 | H200 | 26 ms | 35 ms | 56 ms | 111 ms | 212 ms | 410 ms |
 | RTX Pro 6000 | 54 ms | 62 ms | 103 ms | 198 ms | 394 ms | 806 ms |
-| Trainium2 | 78 ms | 78 ms | 134 ms | 194 ms | 407 ms | 868 ms |
+| Trainium2, 1 chip | 78 ms | 78 ms | 134 ms | 194 ms | 407 ms | 868 ms |
 | Trainium2, 2 chips | 62 ms | 60 ms | 82 ms | 133 ms | 238 ms | 448 ms |
 
 **Throughput on OpenDecisions prompts** (questions/s, then latency p50 / p99 in ms; 200 questions per level, a
 different slice of a shuffled OpenDecisions for each level; prompts average about 425 tokens):
 
-| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2 | Trainium2, 2 chips |
+| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---:|---:|---:|---:|---:|
 | 1 | 19.03 (43 / 117) | 20.20 (40 / 117) | 10.55 (80 / 228) | 7.79 (135 / 257) | 11.37 (83 / 169) |
 | 2 | 20.95 (87 / 183) | 21.93 (83 / 194) | 11.05 (171 / 396) | 8.31 (222 / 436) | 12.37 (155 / 287) |
@@ -91,7 +91,7 @@ different slice of a shuffled OpenDecisions for each level; prompts average abou
 output token. At each level that many workers send requests back to back, max(200, 8 × concurrency) requests after one
 warm-up wave. Prompt tokens/s, questions/s, then latency p50 / p99 in ms:
 
-| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2 | Trainium2, 2 chips |
+| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---:|---:|---:|---:|---:|
 | 1 | 8,708, 17.0 (59 / 61) | 8,791, 17.2 (58 / 63) | 5,085, 9.9 (101 / 101) | 3,314, 6.5 (154 / 159) | 6,227, 12.2 (82 / 82) |
 | 2 | 9,259, 18.1 (110 / 113) | 9,199, 18.0 (111 / 115) | 5,202, 10.2 (197 / 198) | 3,568, 7.0 (287 / 292) | 6,649, 13.0 (154 / 155) |
@@ -109,7 +109,7 @@ per level after 20 s of warm-up; questions/s and prompt tokens/s over the 5 minu
 questions/s in each minute. The sweeps above run each level for under a minute; under sustained load the chip's power
 management lowers its clock until the speed settles ([results/benchmark/trn2_power/](../results/benchmark/trn2_power/)):
 
-| Concurrency | Trainium2 | Trainium2, 2 chips |
+| Concurrency | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---|---|
 | 1 | 6.93 q/s, 2,948 tok/s; 144 / 146 / 317 ms; by minute 7.5, 7.4, 6.8, 6.5, 6.4 | 11.51 q/s, 4,895 tok/s; 87 / 83 / 168 ms; by minute 11.6, 11.4, 11.4, 11.6, 11.5 |
 | 8 | 8.00 q/s, 3,402 tok/s; 997 / 930 / 1,684 ms; by minute 8.5, 7.9, 7.7, 7.9, 8.0 | 16.06 q/s, 6,836 tok/s; 497 / 469 / 822 ms; by minute 17.4, 17.1, 15.6, 15.2, 15.1 |
@@ -156,8 +156,8 @@ varies with time and duration.
 | H100 | p5.48xlarge, Capacity Block, us-east-2 | $47.76 | $5.97 | 90,951 | **$66** |
 | H200 | p5en.48xlarge, 8 GPUs | $63.30 | $7.91 | 92,891 | **$85** |
 | RTX Pro 6000 | g7e.4xlarge, 1 GPU | $4.00 | $4.00 | 49,530 | **$81** |
-| Trainium2, sweep | trn2.3xlarge, Capacity Block, sa-east-1 | $2.24 | $2.24 | 35,440 | **$63** |
-| Trainium2, sustained | the same | $2.24 | $2.24 | 29,016 | **$77** |
+| Trainium2, 1 chip, sweep | trn2.3xlarge, Capacity Block, sa-east-1 | $2.24 | $2.24 | 35,440 | **$63** |
+| Trainium2, 1 chip, sustained | the same | $2.24 | $2.24 | 29,016 | **$77** |
 | Trainium2, 2 chips, sweep | two chips at the trn2.3xlarge rate (one server, TP=8) | $4.48 | $2.24 | 32,850 | **$68** |
 | Trainium2, 2 chips, sustained | the same | $4.48 | $2.24 | 28,026 | **$80** |
 

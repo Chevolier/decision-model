@@ -7,14 +7,14 @@ One request at a time, random token ids (never cached), p50 of 5.
 | H100 | 35 ms | 37 ms | 57 ms | 111 ms | 210 ms | 407 ms |
 | H200 | 26 ms | 35 ms | 56 ms | 111 ms | 212 ms | 410 ms |
 | RTX Pro 6000 | 54 ms | 62 ms | 103 ms | 198 ms | 394 ms | 806 ms |
-| Trainium2 | 78 ms | 78 ms | 134 ms | 194 ms | 407 ms | 868 ms |
+| Trainium2, 1 chip | 78 ms | 78 ms | 134 ms | 194 ms | 407 ms | 868 ms |
 | Trainium2, 2 chips | 62 ms | 60 ms | 82 ms | 133 ms | 238 ms | 448 ms |
 
 ## Throughput on OpenDecisions prompts
 
 Questions/s, then latency p50 / p99 in ms; 200 questions per level, prompts average about 425 tokens.
 
-| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2 | Trainium2, 2 chips |
+| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---:|---:|---:|---:|---:|
 | 1 | 19.03 (43 / 117) | 20.20 (40 / 117) | 10.55 (80 / 228) | 7.79 (135 / 257) | 11.37 (83 / 169) |
 | 2 | 20.95 (87 / 183) | 21.93 (83 / 194) | 11.05 (171 / 396) | 8.31 (222 / 436) | 12.37 (155 / 287) |
@@ -27,7 +27,7 @@ Questions/s, then latency p50 / p99 in ms; 200 questions per level, prompts aver
 
 Prompt tokens/s, questions/s, then latency p50 / p99 in ms; closed loop, max(200, 8 x concurrency) requests per level.
 
-| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2 | Trainium2, 2 chips |
+| Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---:|---:|---:|---:|---:|
 | 1 | 8,708 tok/s, 17.0 q/s (59 / 61) | 8,791 tok/s, 17.2 q/s (58 / 63) | 5,085 tok/s, 9.9 q/s (101 / 101) | 3,314 tok/s, 6.5 q/s (154 / 159) | 6,227 tok/s, 12.2 q/s (82 / 82) |
 | 2 | 9,259 tok/s, 18.1 q/s (110 / 113) | 9,199 tok/s, 18.0 q/s (111 / 115) | 5,202 tok/s, 10.2 q/s (197 / 198) | 3,568 tok/s, 7.0 q/s (287 / 292) | 6,649 tok/s, 13.0 q/s (154 / 155) |
@@ -45,5 +45,5 @@ Prompt tokens/s, questions/s, then latency p50 / p99 in ms; closed loop, max(200
 | H100 | p5.48xlarge (8 GPUs) | $55.04 | $6.88 | 25.26 | 90,951 | **$76** |
 | H200 | p5en.48xlarge (8 GPUs) | $63.30 | $7.91 | 25.80 | 92,891 | **$85** |
 | RTX Pro 6000 | g7e.4xlarge (1 GPU) | $4.00 | $4.00 | 13.76 | 49,530 | **$81** |
-| Trainium2 | trn2.3xlarge (Capacity Block, sa-east-1) | $2.24 | $2.24 | 9.84 | 35,440 | **$63** |
+| Trainium2, 1 chip | trn2.3xlarge (Capacity Block, sa-east-1) | $2.24 | $2.24 | 9.84 | 35,440 | **$63** |
 | Trainium2, 2 chips | 2 chips at the trn2.3xlarge rate | $4.48 | $2.24 | 9.12 | 32,842 | **$68** |
