@@ -84,7 +84,7 @@ python3 neuron/merge_lora.py --base ~/models/gemma-4-31B-it --adapter <checkpoin
 aws s3 sync ~/models/gemma4-31b-decision $B/models/gemma4-31b-decision/
 python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region $R \
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
-    --merged-model-s3 $B/models/gemma4-31b-decision/ --instance-type ml.p5.48xlarge \
+    --merged-model-s3 $B/models/gemma4-31b-decision/ --instance-type ml.p5.4xlarge \
     --temperatures '{"noul": 0.99, "choice": 1.28, "score": 1.0}'
 ```
 
@@ -143,6 +143,6 @@ Requests were sequential; ranges cover two runs. All checks passed. The training
 - **Template and head come from the checkpoint.** The server renders `generic_decision_chat` only and refuses other templates. A hand-assembled `adapter/` needs `args.json` and `scoring_head.json`.
 - **26 options at most** (A–Z); requests with more are refused.
 - **The merge needs disk** for one weight copy in `/tmp` (4.3 GB for Qwen3.5-2B). For large models use `--merged-model-s3`.
-- **Gemma-4-31B-it is not yet deployed.** The merged model fits one 80 GB GPU (57 ms per decision at 512 prompt tokens on an H100, [speed.md](speed.md)), so an ml.p5.48xlarge would run 8 replicas. Check the endpoint quota first.
+- **Gemma-4-31B-it is not yet deployed.** The merged model fits one 80 GB GPU (57 ms per decision at 512 prompt tokens on an H100, [speed.md](speed.md)), so an ml.p5.4xlarge (one H100) runs one replica and an ml.p5.48xlarge 8. Check the endpoint quota first.
 - **Two copies of the training defaults:** `sagemaker/train_entry.sh` and `scripts/train_swift_decision.sh`. Change both together.
 - **Old images.** Pre-rename images are in ECR repository `strands-decider-sagemaker` (tag `v2`). `decision-model-sagemaker:v3` and earlier contain a TransformersEngine server, now removed.

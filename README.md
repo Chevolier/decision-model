@@ -82,7 +82,7 @@ python3 neuron/merge_lora.py --base ~/models/gemma-4-31B-it --adapter <checkpoin
 aws s3 sync ~/models/gemma4-31b-decision $B/models/gemma4-31b-decision/
 python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 \
     --image "{account}.dkr.ecr.{region}.amazonaws.com/decision-model-sagemaker-serve:v4" \
-    --merged-model-s3 $B/models/gemma4-31b-decision/ --instance-type ml.p5.48xlarge \
+    --merged-model-s3 $B/models/gemma4-31b-decision/ --instance-type ml.p5.4xlarge \
     --temperatures '{"noul": 0.99, "choice": 1.28, "score": 1.0}'
 ```
 
@@ -129,7 +129,7 @@ Request and response (one item, a list, or `{"instances": [...]}`; a malformed r
                   "probs": [0.995, 0.001, 0.004], "answer": "billing"}]}
 ```
 
-The response above is from the Qwen3.5-2B endpoint (ml.g6e.xlarge, us-east-2, 11 December 2026): 91–95 ms for one question per request. Gemma-4-31B-it has not been deployed as an endpoint yet; at 25 questions/s per H100, an ml.p5.48xlarge with 8 replicas would answer about 200 per second. Options, capacity and limits: [docs/sagemaker.md](docs/sagemaker.md#inference).
+The response above is from the Qwen3.5-2B endpoint (ml.g6e.xlarge, us-east-2, 11 December 2026): 91–95 ms for one question per request. Gemma-4-31B-it has not been deployed as an endpoint yet; an ml.p5.4xlarge (one H100) would answer about 25 questions/s, and ml.p5.48xlarge runs 8 replicas, one per GPU. Options, capacity and limits: [docs/sagemaker.md](docs/sagemaker.md#inference).
 
 ## Inference on AWS Trainium2
 

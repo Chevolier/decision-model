@@ -193,7 +193,7 @@ python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-2
 3. 创建 endpoint，或对同名 endpoint **原地更新（无停机）**；容量或配额错误时换下一个机型；等到 `InService`。
 
 - 换 checkpoint 或镜像：用同一个 `--name` 重跑。其他参数和默认值见 [sagemaker.md](sagemaker.md#inference) 的选项表。
-- 机型：2B 只需 1 张 GPU，`ml.g6e.xlarge`（L40S 48G）、`ml.g5.xlarge`（A10G 24G）、`ml.g6.xlarge`（L4 24G）均可。Gemma-4-31B-it 先合并再用 `--merged-model-s3 … --instance-type ml.p5.48xlarge`（每块 H100 一个副本；尚未部署）。
+- 机型：2B 只需 1 张 GPU，`ml.g6e.xlarge`（L40S 48G）、`ml.g5.xlarge`（A10G 24G）、`ml.g6.xlarge`（L4 24G）均可。Gemma-4-31B-it 先合并再用 `--merged-model-s3 … --instance-type ml.p5.4xlarge`（1 块 H100，一个副本；ml.p5.48xlarge 则 8 个副本；尚未部署）。
 - **宿主机镜像**：vLLM 镜像基于 CUDA 13.0，需要驱动 580，`--ami-version` 默认 `al2023-ami-sagemaker-inference-gpu-4-1`。用默认宿主机镜像时 ml.g5.xlarge 报 `CannotStartContainerError`，没有日志。
 - **容量和配额（2026-12-11）**：创建 endpoint 时不检查容量。us-east-1 的 ml.g6e.xlarge、ml.g5.xlarge 都在 Creating 等了约 31 分钟才报 `InsufficientInstanceCapacity`，us-east-2 立刻拿到。**Creating 状态的 endpoint 不能删除或更新。** `--provision-timeout`（默认 600 s）让容量失败更早返回。本账号 ml.g6e.xlarge endpoint 配额 2 个实例，超出报 `ResourceLimitExceeded`。
 - 删除：`python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-2 --delete`（删 endpoint 及其 `<name>-<时间戳>` 的 config 和 model，S3 目录保留）。

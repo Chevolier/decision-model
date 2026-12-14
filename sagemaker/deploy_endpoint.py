@@ -8,7 +8,7 @@ in the serving image of sagemaker/Dockerfile.serve).
         --base-model-s3 s3://.../models/Qwen3.5-2B/ --instance-type ml.g6e.xlarge,ml.g5.xlarge,ml.g6.xlarge
     # a large model: merged beforehand (neuron/merge_lora.py) and uploaded
     python sagemaker/deploy_endpoint.py --name decision-gemma4-31b --region us-east-1 --image ... \
-        --merged-model-s3 s3://.../models/gemma4-31b-decision/ --instance-type ml.p5.48xlarge
+        --merged-model-s3 s3://.../models/gemma4-31b-decision/ --instance-type ml.p5.4xlarge
     python sagemaker/deploy_endpoint.py --name decision-qwen35-2b --region us-east-1 --delete
 
 Steps:
