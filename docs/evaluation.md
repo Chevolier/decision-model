@@ -88,6 +88,18 @@ The checkpoint stores T = 1, so its own probabilities are the `no_temperature` c
 
 H200 and H100 differ by numerical noise (the predictions are recomputed; on JevBench's 231 items a few borderline answers flip). The README reports H200. For reference on OpenDecisions: Jeff-1.1-Large 89.0, StartLux-Decision v1.1 27B 88.5, Jeff-1.0-Large 85.1, Jev 1.13 80.1.
 
+**DecisionPivot v1.1** (8× H100, 10 December 2026; the checkpoint's own probabilities; `scripts/decisionpivot.py headline`):
+
+| Track | Ours | Perplexity Decider v1.1 (27B) | StartLux-Decision v1.1 27B (released) | JEV-27B |
+|---|---:|---:|---:|---:|
+| Core (13 families): accuracy / pair accuracy / level-3 pair accuracy / auto_at_5 | **72.4** / 46.1 / 24.7 / 42.5 | 83.4 / 70.1 / 57.4 / 72.3 | 71.7 / 46.3 / 27.0 / 41.8 | 70.3 / 44.2 / 27.0 / 34.8 |
+| Core: acc_at_090 (share) / calibration error | 92.3 (43.5) / 10.2 | 92.9 (77.1) / 9.3 | 90.1 (48.6) / 11.6 | 88.9 (47.4) / 13.0 |
+| Reference (mean of 7 layers) | **56.8** (34 of 35 tasks) | 57.1 | 57.5 | 54.4 |
+
+- Reference layers: A 37.3, B 83.8, C 62.1, D 73.0, E 46.9, F 22.5, G 72.0 (95% interval of the total 55.6–58.1). The hosted Jev 1.13 scores 55.2.
+- `browsesafe` (reference, layer B) is not scored: 13 of its 1,000 pages did not fit in 80 GB of GPU memory even alone. Every other task is complete.
+- On the reference track the one-pass 27B–31B systems are within 3 points of each other; on the core track Perplexity Decider v1.1 leads by 11 points in accuracy and 24 in pair accuracy.
+
 ### All runs (OpenDecisions Capability: no T / val T / hard T; JevBench public: no T / val T)
 
 All on 8× H200.
