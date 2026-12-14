@@ -1,4 +1,32 @@
 This directory is a copy of contrib/models/gemma4 from vLLM Neuron (https://github.com/vllm-project/vllm-neuron),
-release 0.32.0.1.3.0, as shipped in the Neuron DLAMI under /source-repos. Apache License 2.0. It is unchanged; its
-README credits the model code to Armin Agha-Ebrahim (GitHub: arminagha1234). Install it with
-`pip install --no-deps -e neuron/gemma4` (the README's `contrib/models/gemma4` path refers to the upstream layout).
+release 0.32.0.1.3.0, as shipped in the Neuron DLAMI under /source-repos. Apache License 2.0. Its README credits the
+model code to Armin Agha-Ebrahim (GitHub: arminagha1234). Install it with `pip install --no-deps -e neuron/gemma4`
+(the README's `contrib/models/gemma4` path refers to the upstream layout).
+
+Changes from the upstream copy:
+- src/prefill_attention.py (new): segmented prefill attention that reads the paged KV cache with the NKI gather
+  kernel, gathers only the window's blocks on sliding-window layers and groups GQA without expanding K/V. Same float32
+  math as the plugin's torch fallback.
+- src/model.py: forward_prefill uses it for segmented prefill (GEMMA4_PREFILL_ATTENTION=plugin restores
+  NF.segmented_attention); FP8 caches keep the plugin path.
+- test/unit/test_prefill_attention.py (new): the new attention against the plugin's fallback on CPU.
+- src/packing.py (new): prefill packing, on with GEMMA4_PACK_PREFILLS=P > 1. Patches vLLM Neuron's NeuronScheduler
+  (up to P new prompts and GEMMA4_PACK_TOKENS tokens per prefill step, one bucket padding per step) and wraps the
+  compiled model of NeuronModelRunner (prefill calls padded to P request rows, outputs cut back) so that each token
+  bucket keeps one compiled graph. Installed from register() in src/__init__.py.
+- src/packed_prefill_attention.py (new): attention of a packed full-prefill step. A float32 torch version with a
+  mask built from positions and slots, and the nkilib flash attention kernel (attention_cte, called directly
+  because vLLM Neuron's wrapper stops at head_dim 128) with per-row sequence bounds (GEMMA4_PACKED_ATTN=nki).
+- src/model.py: the full-prefill branch of forward_prefill uses that attention (it was a causal mask over the whole
+  token row, which mixes packed prompts).
+- test/unit/test_packing.py, test/unit/test_packed_prefill_attention.py (new): CPU tests of the scheduler and runner
+  patches and of the packed attention (each prompt as if alone; the kernel's bounds against the mask);
+  test/device_packed_attention.py: the kernel against the float32 version on a Neuron core.
+- src/model.py: the prefill MLP runs as torch ops for the Neuron compiler (GEMMA4_PREFILL_MLP=torch, the default; the
+  tanh GELU written out and computed in float32) instead of the CTE MLP kernel, which at TP=4 needs two chunks per
+  layer; GEMMA4_PREFILL_MLP=nki keeps the kernel. Test: test/unit/test_fused_qkv.py (against NF.mlp on CPU).
+- src/fused_qkv.py (new), off by default (GEMMA4_FUSED_QKV=1): input RMSNorm, QKV projection, QK-norm and RoPE of a
+  prefill layer in nkilib's QKV kernel; it measured slower than the compiler's code (test/device_fused_qkv.py). The
+  decoder layer passes the input norm to attention for those layers. Tests: test/unit/test_fused_qkv.py.
+- src/packing.py: GEMMA4_PACK_LOG=N logs the prompts and tokens per packed step every N prefill steps.
+- test/device_layer_parts.py (new): times the MLP, output and QKV projections of one prefill layer on a Neuron core.

@@ -1,0 +1,104 @@
+{
+  "config": {
+    "model": "~/models/gemma-4-31B-it",
+    "out": "outputs/neuron/stress_attn",
+    "url": "http://localhost:8000",
+    "tokens": 512,
+    "concurrency": "1,2,4,8,16,32,64,128",
+    "waves": 8,
+    "min_requests": 200,
+    "top_k": 64,
+    "timeout": 600,
+    "seed": 0
+  },
+  "levels": [
+    {
+      "concurrency": 1,
+      "requests": 200,
+      "failed": 0,
+      "wall_s": 38.61515725898789,
+      "questions_per_s": 5.179313362849219,
+      "prompt_tokens_per_s": 2651.8084417788,
+      "latency_p50_s": 0.1928499419882428,
+      "latency_p90_s": 0.19466853101039305,
+      "latency_p99_s": 0.19536403209378478
+    },
+    {
+      "concurrency": 2,
+      "requests": 200,
+      "failed": 0,
+      "wall_s": 37.58458824799163,
+      "questions_per_s": 5.321330080307243,
+      "prompt_tokens_per_s": 2724.5210011173085,
+      "latency_p50_s": 0.3758000604866538,
+      "latency_p90_s": 0.3779741633217782,
+      "latency_p99_s": 0.37934966864588204
+    },
+    {
+      "concurrency": 4,
+      "requests": 200,
+      "failed": 0,
+      "wall_s": 37.59567217598669,
+      "questions_per_s": 5.319761249746854,
+      "prompt_tokens_per_s": 2723.7177598703893,
+      "latency_p50_s": 0.7518806190055329,
+      "latency_p90_s": 0.7562172732024919,
+      "latency_p99_s": 0.7589941231254488
+    },
+    {
+      "concurrency": 8,
+      "requests": 200,
+      "failed": 0,
+      "wall_s": 37.58830240601674,
+      "questions_per_s": 5.32080427149022,
+      "prompt_tokens_per_s": 2724.251787002993,
+      "latency_p50_s": 1.5023503930133302,
+      "latency_p90_s": 1.510973640618613,
+      "latency_p99_s": 1.5153850182448514
+    },
+    {
+      "concurrency": 16,
+      "requests": 200,
+      "failed": 0,
+      "wall_s": 37.5323455859907,
+      "questions_per_s": 5.328737036745497,
+      "prompt_tokens_per_s": 2728.3133628136943,
+      "latency_p50_s": 2.9991452140093315,
+      "latency_p90_s": 3.014774673903594,
+      "latency_p99_s": 3.027860359720653
+    },
+    {
+      "concurrency": 32,
+      "requests": 256,
+      "failed": 0,
+      "wall_s": 48.0289476349717,
+      "questions_per_s": 5.330118868013604,
+      "prompt_tokens_per_s": 2729.020860422965,
+      "latency_p50_s": 5.997346544492757,
+      "latency_p90_s": 6.016978748491965,
+      "latency_p99_s": 6.021364964015083
+    },
+    {
+      "concurrency": 64,
+      "requests": 512,
+      "failed": 0,
+      "wall_s": 96.21832975494908,
+      "questions_per_s": 5.321231425487977,
+      "prompt_tokens_per_s": 2724.4704898498444,
+      "latency_p50_s": 12.0204079184914,
+      "latency_p90_s": 12.040492780308705,
+      "latency_p99_s": 12.043910456150188
+    },
+    {
+      "concurrency": 128,
+      "requests": 1024,
+      "failed": 0,
+      "wall_s": 192.38152246101527,
+      "questions_per_s": 5.322756504370144,
+      "prompt_tokens_per_s": 2725.2513302375137,
+      "latency_p50_s": 24.026437975029694,
+      "latency_p90_s": 24.076737546309595,
+      "latency_p99_s": 24.130845061694853
+    }
+  ]
+}

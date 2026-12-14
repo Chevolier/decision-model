@@ -141,7 +141,7 @@ for p in json.loads(r["Body"].read())["predictions"]:
 
 ## Inference on AWS Trainium2
 
-Gemma-4-31B-it runs as a decision model on one `trn2.3xlarge` (one Trainium2 chip, TP=4) with vLLM Neuron. The server returns the next-token log-probabilities and the client applies the letter head; a trained LoRA checkpoint is merged into the base weights first.
+Gemma-4-31B-it runs as a decision model on one `trn2.3xlarge` (one Trainium2 chip, TP=4) with vLLM Neuron, or as one server over two chips (`NEURON_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 TP=8`). The server returns the next-token log-probabilities and the client applies the letter head; a trained LoRA checkpoint is merged into the base weights first.
 
 ```bash
 VENV=/opt/aws_neuronx_venv_pytorch_inference_vllm_0_32_0_1_3_0
@@ -152,22 +152,23 @@ $VENV/bin/python neuron/decision_client.py --model ~/models/gemma4-31b-decision 
     --head ~/models/gemma4-31b-decision/scoring_head.json --out outputs/neuron/od
 ```
 
-With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 against 72.7 on GPU. One decision takes 166 ms at 128 prompt tokens, 260 ms at 512 and 700 ms at 2,048; one instance answers about 3.6 OpenDecisions questions per second. The LoRA merge reproduces the trained checkpoint: the merged ce/checkpoint-800 served by vLLM on a GPU scores 87.7 on OpenDecisions at T = 1, the same as the unmerged evaluation. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
+With the base model (zero-shot), OpenDecisions Capability is 72.9 on one Trainium2 chip and on two, against 72.7 on GPU. On one chip a decision takes 78 ms at 128 prompt tokens, 134 ms at 512 and 407 ms at 2,048, and the chip answers about 9.8 OpenDecisions questions per second in short runs and 8.1 sustained over 5 minutes; two chips take 62, 82 and 238 ms and answer 18.3 per second (15.6 sustained). The Gemma 4 model in `neuron/gemma4` packs up to 8 prompts into one prefill step (vLLM Neuron runs one) and runs the packed step's attention with the nkilib flash attention kernel. The LoRA merge reproduces the trained checkpoint: the merged ce/checkpoint-800 served by vLLM on a GPU scores 87.7 on OpenDecisions at T = 1, the same as the unmerged evaluation. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
 
 ## Speed and cost per chip
 
-The merged Gemma-4-31B-it decision model, one full model per chip (nothing split across chips), every chip measured with the same client: `/v1/completions` with the prompt as token ids and one output token.
+The merged Gemma-4-31B-it decision model, one full model per chip (and one Trainium2 run over two chips), all BF16, every chip measured with the same client: `/v1/completions` with the prompt as token ids and one output token.
 
-| Chip (instance) | Engine | Latency at 512 tokens | OpenDecisions questions/s | Prompt tokens/s, saturated | USD per 1M decisions |
+| Chip (instance) | Engine | Latency at 512 tokens | OpenDecisions questions/s (sustained) | Prompt tokens/s, saturated | USD per 1M decisions (sustained) |
 |---|---|---:|---:|---:|---:|
 | H100 (p5.48xlarge, one GPU) | vLLM 0.32.0 | 57 ms | 25.3 | 10,578 | $76 on demand |
 | H200 (p5en.48xlarge, one GPU) | vLLM 0.32.0 | 56 ms | 25.8 | 10,283 | $85 on demand |
 | RTX Pro 6000 (g7e.4xlarge) | vLLM 0.32.0 | 103 ms | 13.8 | 5,789 | $81 on demand |
-| Trainium2 (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 260 ms | 3.6 | 1,533 | $170 (Capacity Block) |
+| Trainium2, 1 chip (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 134 ms | 9.8 (8.1) | 4,462 | $63 ($77), Capacity Block |
+| Trainium2, 2 chips (one server, TP=8) | vLLM Neuron 0.32.0.1.3.0 | 82 ms | 18.3 (15.6) | 8,371 | $68 ($80), Capacity Block |
 
 - A decision is one prefill, so it is compute-bound: the H100 and H200 are equally fast. Each GPU saturates at 8–16 requests in flight, and beyond that latency only grows.
 - One server per GPU scales linearly: 8 servers on a p5en.48xlarge answer 205.7 OpenDecisions questions/s, about 740,000 decisions per hour.
-- The Trainium2 row is the existing Trainium2 measurement (concurrency 1–8); its stress test is still to be run.
+- Two Trainium2 chips in one server are 1.33 times as fast as an RTX Pro 6000 on OpenDecisions prompts (1.13 times sustained) and reach 72% of an H100 (62% sustained); one chip reaches 72% of an RTX Pro 6000 (59% sustained). Per decision Trainium2 costs about as much as the GPUs. Under sustained load the chip's power management settles 10–20% below the short-run speed; the GPUs were measured in short runs only. Packing prompts into one prefill step, an NKI attention kernel and a compiler-friendly MLP took one chip from 5.2 to 9.8 questions/s (3.6 with the contrib model as shipped, [docs/trn2_deployment.md](docs/trn2_deployment.md#performance)).
 - Method, latency against prompt length, the stress test up to 128 concurrent requests, and prices: [docs/speed.md](docs/speed.md).
 
 ![Speed per chip](results/benchmark/chips.png)
@@ -182,7 +183,7 @@ The merged Gemma-4-31B-it decision model, one full model per chip (nothing split
 | [docs/model.md](docs/model.md) | prompt templates, the letter readout and other heads, and what was changed in ms-swift |
 | [docs/sagemaker.md](docs/sagemaker.md) | SageMaker training jobs and endpoints; full handoff notes in Chinese: [docs/sagemaker_handoff.md](docs/sagemaker_handoff.md) |
 | [docs/trn2_deployment.md](docs/trn2_deployment.md) | serving on Trainium2 with vLLM Neuron: setup, accuracy, latency and throughput |
-| [docs/speed.md](docs/speed.md) | speed and cost per chip (H100, H200, RTX Pro 6000, Trainium2): serving with vLLM, benchmarks, stress test, prices |
+| [docs/speed.md](docs/speed.md) | speed and cost per chip (H100, H200, RTX Pro 6000, Trainium2 on one and two chips): serving with vLLM, benchmarks, stress test, prices |
 
 ## Repository layout
 

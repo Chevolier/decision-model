@@ -1,0 +1,10 @@
+{
+  "items": 2352,
+  "concurrency": 16,
+  "wall_s": 221.52379672999996,
+  "questions_per_s": 10.61736948679464,
+  "prompt_tokens_per_s": 4521.5322903697515,
+  "prompt_tokens": 1001627,
+  "items_with_missing_letters": 1576,
+  "head": "zero-shot (bias 0, T 1)"
+}
