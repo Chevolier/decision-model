@@ -12,10 +12,8 @@ Gemma-4-31B-it + LoRA r32, Jeff 1.1 schedule, cross-entropy loss, step 800 (`jef
 |---|---|---:|---:|---|
 | [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) (2,352 items) | Capability (Intelligence / Calibration) | **88.9** (82.4 / 95.4) | 87.7 (82.4 / 93.0) | Jeff-1.1-Large 89.0, StartLux-Decision v1.1 27B 88.5, Jeff-1.0-Large 85.1, Jev 1.13 80.1 |
 | JevBench public (231 items) | Capability (Intelligence / Calibration) | **83.5** (79.7 / 87.3) | 83.8 (79.7 / 87.9) | |
-| [DecisionPivot](https://huggingface.co/datasets/startlux-models/DecisionPivot) v1.1, core track (13 families) | accuracy / pair accuracy / auto_at_5 | | **72.4** / 46.1 / 42.5 | Perplexity Decider v1.1 (27B) 83.4 / 70.1 / 72.3; StartLux-Decision v1.1 27B 71.7 / 46.3 / 41.8 |
-| DecisionPivot v1.1, reference track | total (mean of 7 layers) | | **56.8** (34 of 35 tasks) | StartLux-Decision v1.1 27B 57.5, Perplexity Decider v1.1 57.1, Jev 1.13 55.2 |
 
-OpenDecisions and JevBench: 8× H200, 1 November 2026. DecisionPivot: 8× H100, 10 December 2026, its own `score.py`, without `browsesafe`. Run-to-run noise is about 1–2 OpenDecisions points.
+OpenDecisions and JevBench: 8× H200, 1 November 2026. Run-to-run noise is about 1–2 OpenDecisions points.
 
 **Temperature fitting.** One temperature T per question type scales the confidence, never the top answer. It is fitted on held-out data ([docs/data.md](docs/data.md#calibration-set)): yes/no 0.99, score 1.00, choice 1.28. The step-800 checkpoint stores T = 1, so set `"temperatures": {"noul": 0.99, "choice": 1.28, "score": 1.0}` in its `scoring_head.json` before deploying it. All runs, ablations and the H100 rerun: [docs/evaluation.md](docs/evaluation.md).
 
@@ -192,4 +190,4 @@ A decision is compute-bound, so H100 and H200 are equally fast; 8 servers on a p
 ## References
 
 - Geuter, Cheng, Alvarez-Melis. *Releasing the Inner Jev: A Simple Recipe for Open Decision Models.* [arXiv 2610.17205](https://arxiv.org/abs/2610.17205)
-- [ms-swift](https://github.com/modelscope/ms-swift) · [decider](https://github.com/Mapika/decider) · [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions) · [DecisionPivot](https://huggingface.co/datasets/startlux-models/DecisionPivot)
+- [ms-swift](https://github.com/modelscope/ms-swift) · [decider](https://github.com/Mapika/decider) · [OpenDecisions](https://huggingface.co/datasets/jgeuter/OpenDecisions)
