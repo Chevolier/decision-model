@@ -17,7 +17,8 @@
 # comma-separated and ascending; a step is padded to the smallest that fits and the largest is the step size; with
 # packing 256,512,768,1024,1280,1536,1792,2048,3072,MAX_MODEL_LEN, without 128,256,384,512,768,1024,2048), MAX_LOGPROBS
 # (64), GPU_MEM_UTIL (0.90 with packing, else 0.70; packed steps need KV cache for all their prompts), LNC (2) and
-# TP (8 / LNC), EXTRA_ARGS (more vllm serve arguments), VENV (the vLLM Neuron venv in /opt).
+# TP (8 / LNC), EXTRA_ARGS (more vllm serve arguments), VENV (the vLLM Neuron venv in /opt). PROFILE_DIR: mount
+# /start_profile and /stop_profile and write rank 0's device profiles (.ntff) there.
 # Requires the Gemma 4 plugin: sudo $VENV/bin/pip install --no-deps -e neuron/gemma4
 set -euo pipefail
 
@@ -48,6 +49,12 @@ export NEURON_LOGICAL_NC_CONFIG=$LNC   # trn2.3xlarge: 4 logical NeuronCores of 
 export NEURON_SKIP_EFA_AFFINITY=1      # no EFA on trn2.3xlarge
 export PATH="$VENV/bin:$PATH"
 
+PROFILER_ARGS=() NEURON_PROFILER=""
+if [[ -n ${PROFILE_DIR:-} ]]; then
+    PROFILER_ARGS=(--profiler-config '{"profiler": "cuda"}')
+    NEURON_PROFILER=", \"neuron_profiler\": {\"activities\": [\"device_profile\"], \"output_dir\": \"$PROFILE_DIR\"}"
+fi
+
 SEQ_BUCKETS="[1]"
 (( MAX_NUM_SEQS > 1 )) && SEQ_BUCKETS="[1, $MAX_NUM_SEQS]"
 
@@ -64,11 +71,12 @@ exec "$VENV/bin/vllm" serve "$MODEL" \
     $CACHE_ARGS \
     --no-async-scheduling \
     ${EXTRA_ARGS:-} \
+    "${PROFILER_ARGS[@]}" \
     --additional-config "{
         \"neuron_config\": {
             \"num_batched_tokens_buckets\": [$PREFILL_BUCKETS],
             \"num_seqs_buckets\": $SEQ_BUCKETS,
             \"max_logprobs\": $MAX_LOGPROBS,
             \"on_device_sampling_config\": {\"all_greedy\": true}
-        }
+        }$NEURON_PROFILER
     }"

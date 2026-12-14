@@ -31,6 +31,8 @@ PACK = int(os.environ.get("GEMMA4_PACK_PREFILLS", "1"))
 # Stop adding prompts to a step past this many tokens (a single prompt can still be longer). Steps of 1024-2048 tokens
 # have the best tokens/s on TP=8; a fuller 4096 step is slower per token and pads more.
 PACK_TOKENS = int(os.environ.get("GEMMA4_PACK_TOKENS", "2048"))
+# GEMMA4_PACK_LOG=N: every N prefill steps, log how many prompts and tokens the steps carried (0: off).
+PACK_LOG = int(os.environ.get("GEMMA4_PACK_LOG", "0"))
 _PREFILL_MIN_TOKENS = 128  # the smallest prefill bucket; decode steps carry a few tokens
 
 
@@ -133,6 +135,8 @@ def _patch_scheduler():
         real = out.num_scheduled_tokens
         # A Neuron step is all prefills or all decodes, and a prefill is padded to a bucket (>= 128).
         prefills = list(padded) if any(p >= _PREFILL_MIN_TOKENS for p in padded.values()) else []
+        if PACK_LOG and prefills:
+            _log_step(self, len(prefills), sum(real[r] for r in prefills))
         if len(prefills) > 1:
             total = sum(real[r] for r in prefills)
             bucket = self._calculate_padded_count(total)
@@ -140,6 +144,23 @@ def _patch_scheduler():
                 padded[r] = real[r]
             padded[max(prefills, key=lambda r: real[r])] += bucket - total
         return out
+
+    stats = {"steps": 0, "prompts": {}, "tokens": 0, "why": {}}
+
+    def _log_step(self, n, tokens):
+        stats["steps"] += 1
+        stats["prompts"][n] = stats["prompts"].get(n, 0) + 1
+        stats["tokens"] += tokens
+        why = ("kv_cap" if self._kv_in_use_for_admission() >= self._max_kv_concurrent else
+               "capacity" if self.at_capacity else "queue_empty" if not self.holdback_queue else "tokens_or_other")
+        stats["why"][why] = stats["why"].get(why, 0) + 1
+        if stats["steps"] % PACK_LOG == 0:
+            logger.info("Gemma 4 packing, last %d prefill steps: prompts per step %s, %.0f tokens per step, "
+                        "after the step: %s (running %d, held back %d, KV in use %d of cap %d)", PACK_LOG,
+                        dict(sorted(stats["prompts"].items())), stats["tokens"] / PACK_LOG, stats["why"],
+                        len(self.running), len(self.holdback_queue), self._kv_in_use_for_admission(),
+                        self._max_kv_concurrent)
+            stats.update(steps=0, prompts={}, tokens=0, why={})
 
     def _new_tokens(request):
         return request.num_tokens - request.num_computed_tokens

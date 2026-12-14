@@ -22,3 +22,11 @@ Changes from the upstream copy:
 - test/unit/test_packing.py, test/unit/test_packed_prefill_attention.py (new): CPU tests of the scheduler and runner
   patches and of the packed attention (each prompt as if alone; the kernel's bounds against the mask);
   test/device_packed_attention.py: the kernel against the float32 version on a Neuron core.
+- src/model.py: the prefill MLP runs as torch ops for the Neuron compiler (GEMMA4_PREFILL_MLP=torch, the default; the
+  tanh GELU written out and computed in float32) instead of the CTE MLP kernel, which at TP=4 needs two chunks per
+  layer; GEMMA4_PREFILL_MLP=nki keeps the kernel. Test: test/unit/test_fused_qkv.py (against NF.mlp on CPU).
+- src/fused_qkv.py (new), off by default (GEMMA4_FUSED_QKV=1): input RMSNorm, QKV projection, QK-norm and RoPE of a
+  prefill layer in nkilib's QKV kernel; it measured slower than the compiler's code (test/device_fused_qkv.py). The
+  decoder layer passes the input norm to attention for those layers. Tests: test/unit/test_fused_qkv.py.
+- src/packing.py: GEMMA4_PACK_LOG=N logs the prompts and tokens per packed step every N prefill steps.
+- test/device_layer_parts.py (new): times the MLP, output and QKV projections of one prefill layer on a Neuron core.

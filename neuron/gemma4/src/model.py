@@ -55,11 +55,20 @@ from .config import Gemma4Config
 from .kv_write import gather_kv, write_kv
 from .prefill_attention import segmented_prefill_attention
 from .packed_prefill_attention import packed_prefill_attention, packed_prefill_attention_nki, packed_prefill_mask
+from .fused_qkv import fused_qkv, fused_qkv_fits
 
 # Segmented prefill attention: "gemma4" (prefill_attention.py, the default) or "plugin" (NF.segmented_attention).
 _PREFILL_ATTENTION = os.environ.get("GEMMA4_PREFILL_ATTENTION", "gemma4").strip().lower()
 # Full (packed) prefill attention: "torch" (float32, dense mask) or "nki" (the nkilib flash attention kernel).
 _PACKED_ATTENTION = os.environ.get("GEMMA4_PACKED_ATTN", "torch")
+# Prefill QKV: "1" runs input RMSNorm, the QKV matmul, QK-norm and RoPE in nkilib's QKV kernel (fused_qkv.py) where
+# the layer fits it; "0" (default) keeps the torch passes, which the compiler already fuses: at 2,048 tokens the kernel
+# takes 1.56 ms against 1.19 ms on a TP=4 sliding layer (test/device_fused_qkv.py).
+_FUSED_QKV = os.environ.get("GEMMA4_FUSED_QKV", "0") == "1"
+# Prefill MLP: "torch" (default) leaves the whole MLP (RMSNorm, gate/up, tanh GELU, down) to the Neuron compiler. At
+# TP=4 it runs 2,048 tokens in 2.77 ms against 3.40 ms for the CTE MLP kernel in two chunks, and a 128-token prompt in
+# 79 ms against 118 ms end to end; at TP=8 (one chunk) both are as fast. "nki" keeps the kernel.
+_PREFILL_MLP = os.environ.get("GEMMA4_PREFILL_MLP", "torch").strip().lower()
 
 logger = logging.getLogger(__name__)
 
@@ -302,6 +311,11 @@ class Gemma4Attention(nn.Module):
         self.k_scale_float = 1.0
         self.v_scale_float = 1.0
 
+        # Prefill takes the un-normed input and runs the input norm inside the QKV kernel (fused_qkv.py).
+        self.fused_qkv = _FUSED_QKV and fused_qkv_fits(
+            self.num_attention_heads_per_rank, self.num_key_value_heads_per_rank, self.head_dim
+        )
+
         self._setup_weight_loaders()
 
     def _setup_weight_loaders(self):
@@ -371,7 +385,10 @@ class Gemma4Attention(nn.Module):
         positions: torch.LongTensor | None,
         position_embeddings: tuple[torch.Tensor, torch.Tensor] | None,
         attn_metadata: object | None = None,
+        input_norm: "Gemma4RMSNorm | None" = None,
     ):
+        """With ``input_norm`` (prefill on a fused-QKV layer) hidden_states are not normed yet: the QKV kernel norms
+        them after the all-gather."""
         layer_name = f"layers.{self.layer_idx}.self_attn"
         max_query_len = attn_metadata[layer_name]["max_query_len"]
         decode_token_threshold = attn_metadata[layer_name]["decode_token_threshold"]
@@ -392,6 +409,7 @@ class Gemma4Attention(nn.Module):
                 positions,
                 position_embeddings,
                 attn_metadata,
+                input_norm=input_norm,
             )
 
     # -- Prefill path --
@@ -411,12 +429,24 @@ class Gemma4Attention(nn.Module):
         positions: torch.LongTensor,
         position_embeddings: tuple[torch.Tensor, torch.Tensor] | None,
         attn_metadata: object | None = None,
+        input_norm: "Gemma4RMSNorm | None" = None,
     ) -> torch.Tensor:
         if attn_metadata is None:
             return torch.zeros_like(hidden_states)
 
         hidden_states = hidden_states.to(self.dtype)
         tokens, hidden = hidden_states.shape
+
+        if input_norm is not None:
+            # Steps 1-4 in one kernel: input norm, QKV projection, QK norm, RoPE (fused_qkv.py).
+            cos, sin = self.rotary_emb(positions, device=hidden_states.device, dtype=hidden_states.dtype)
+            q, k, v = fused_qkv(
+                hidden_states, input_norm.weight, self.qkv_proj_weight, self.q_norm.weight, self.k_norm.weight,
+                cos, sin, self.num_attention_heads_per_rank, self.num_key_value_heads_per_rank, self.head_dim,
+                input_norm.variance_epsilon,
+            )
+            v = self.v_norm(v)
+            return self._prefill_attention(q, k, v, tokens, positions, attn_metadata)
 
         # Step 1: QKV projection (torch matmul)
         qkv = torch.matmul(hidden_states, self.qkv_proj_weight)
@@ -444,7 +474,10 @@ class Gemma4Attention(nn.Module):
             positions, device=hidden_states.device, dtype=hidden_states.dtype
         )
         q, k = self._apply_partial_rotary(q, k, cos, sin)
+        return self._prefill_attention(q, k, v, tokens, positions, attn_metadata)
 
+    def _prefill_attention(self, q, k, v, tokens, positions, attn_metadata):
+        """KV cache write, attention and output projection of a prefill step. q [Nh, T, D], k/v [Nkv, T, D]."""
         # Step 5: Update KV Cache
         layer_name = f"layers.{self.layer_idx}.self_attn"
         slot_mapping = attn_metadata[layer_name]["slot_mapping"]
@@ -769,6 +802,18 @@ class Gemma4MLP(nn.Module):
         set_weight_loader(self.up_proj_weight, gate_up_loader)
         set_weight_loader(self.down_proj_weight, down_loader)
 
+    def _torch_mlp(self, x, norm_weight, norm_eps):
+        """The MLP as torch ops: the pre-norm of Gemma4RMSNorm, then down(gelu_tanh(gate(x)) * up(x)). The GELU is
+        written out (torch's gelu does not trace on Neuron) and computed in float32, like the kernel."""
+        if norm_weight is not None:
+            y = x.float()
+            y = y * torch.rsqrt(y.pow(2).mean(-1, keepdim=True) + norm_eps)
+            x = norm_weight * y.to(x.dtype)
+        gate = torch.matmul(x, self.gate_proj_weight).float()
+        gate = 0.5 * gate * (1.0 + torch.tanh(0.7978845608028654 * (gate + 0.044715 * gate * gate * gate)))
+        up = torch.matmul(x, self.up_proj_weight)
+        return torch.matmul((gate * up.float()).to(x.dtype), self.down_proj_weight)
+
     def forward(
         self,
         hidden_states: torch.Tensor,
@@ -791,7 +836,9 @@ class Gemma4MLP(nn.Module):
         # exact because GeGLU is elementwise over I. Otherwise NF.mlp falls back
         # to torch GELU, which the Neuron compile path cannot trace.
         chunks = self.prefill_mlp_chunks if is_prefill else 1
-        if chunks == 1:
+        if is_prefill and _PREFILL_MLP == "torch":
+            output = self._torch_mlp(hidden_states, norm_weight, norm_eps)
+        elif chunks == 1:
             output = NF.mlp(
                 hidden_states,
                 self.gate_proj_weight,
@@ -928,12 +975,17 @@ class Gemma4DecoderLayer(nn.Module):
 
         # Attention with pre/post norms (post-norm + residual fused)
         residual = hidden_states
-        hidden_states = self.input_layernorm(hidden_states)
+        input_norm = None
+        if not is_decode and self.self_attn.fused_qkv:
+            input_norm = self.input_layernorm  # applied inside the QKV kernel
+        else:
+            hidden_states = self.input_layernorm(hidden_states)
         hidden_states = self.self_attn(
             hidden_states=hidden_states,
             positions=positions,
             position_embeddings=position_embeddings,
             attn_metadata=attn_metadata,
+            input_norm=input_norm,
         )
         hidden_states = self._fused_norm_residual(
             self.post_attention_layernorm, hidden_states, residual

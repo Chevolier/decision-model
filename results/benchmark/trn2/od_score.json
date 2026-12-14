@@ -1,24 +1,24 @@
 {
- "capability": 72.77406267419443,
- "intelligence": 75.32587432517381,
- "calibration": 70.22225102321505,
+ "capability": 72.86127453219369,
+ "intelligence": 75.45016536099035,
+ "calibration": 70.27238370339703,
  "competence_per_type": {
-  "choice": 84.32996346878225,
-  "noul": 78.25520371766552,
-  "score": 63.39245578907368
+  "choice": 84.47653094054407,
+  "noul": 78.63495055310857,
+  "score": 63.23901458931843
  },
  "calibration_per_type": {
-  "choice": 58.06653110604692,
-  "noul": 80.71993337337099,
-  "score": 71.88028859022724
+  "choice": 58.37314824680983,
+  "noul": 80.93240928145252,
+  "score": 71.51159358192871
  },
  "accuracy_per_type": {
-  "choice": 87.69100169779287,
-  "noul": 90.27303754266211,
-  "score": 74.48979591836735
+  "choice": 87.77589134125637,
+  "noul": 90.44368600682594,
+  "score": 74.31972789115646
  },
  "items": 2352,
  "predicted": 2352,
- "calibration_items_tvd": 0.3591455691666892,
+ "calibration_items_tvd": 0.3611772672110608,
  "calibration_items": 129
 }
