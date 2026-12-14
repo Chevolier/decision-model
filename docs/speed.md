@@ -76,7 +76,8 @@ All numbers: [results/benchmark/](../results/benchmark/), with the tables in [ch
 | Trainium2, 2 chips | 62 ms | 60 ms | 82 ms | 133 ms | 238 ms | 448 ms |
 
 **Throughput on OpenDecisions prompts** (questions/s, then latency p50 / p99 in ms; 200 questions per level, a
-different slice of a shuffled OpenDecisions for each level; prompts average about 425 tokens):
+different slice of a shuffled OpenDecisions for each level; prompts average about 425 tokens). The GPUs were run at
+1–8; the H200's 16 and 32 come from a second run with 400 questions per level, and – marks levels not measured:
 
 | Concurrency | H100 | H200 | RTX Pro 6000 | Trainium2, 1 chip | Trainium2, 2 chips |
 |---:|---:|---:|---:|---:|---:|
@@ -84,8 +85,8 @@ different slice of a shuffled OpenDecisions for each level; prompts average abou
 | 2 | 20.95 (87 / 183) | 21.93 (83 / 194) | 11.05 (171 / 396) | 8.31 (222 / 436) | 12.37 (155 / 287) |
 | 4 | 24.51 (166 / 248) | 24.70 (162 / 234) | 12.89 (308 / 448) | 9.33 (437 / 603) | 15.27 (269 / 350) |
 | 8 | 25.26 (307 / 477) | 25.80 (307 / 482) | 13.76 (563 / 912) | 9.84 (739 / 1,292) | 17.49 (420 / 730) |
-| 16 |  |  |  | 9.74 (1,611 / 2,391) | 18.25 (880 / 1,149) |
-| 32 |  |  |  | 8.92 (3,402 / 4,350) | 17.49 (1,728 / 2,242) |
+| 16 | – | 26.43 (617 / 793) | – | 9.74 (1,611 / 2,391) | 18.25 (880 / 1,149) |
+| 32 | – | 24.72 (1,142 / 2,668) | – | 8.92 (3,402 / 4,350) | 17.49 (1,728 / 2,242) |
 
 **Stress test** (`neuron/stress_decision.py`): 512-token prompts of random token ids, new ids for every request, one
 output token. At each level that many workers send requests back to back, max(200, 8 × concurrency) requests after one

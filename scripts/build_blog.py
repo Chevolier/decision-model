@@ -220,12 +220,14 @@ def fig_latency(path):
 # Speed per chip (docs/speed.md): one full model per chip, vLLM 0.32.0 on the GPUs, vLLM Neuron on Trainium2. The
 # Trainium2 entry is the existing measurement (no stress test yet); replace it when results/benchmark/trn2/ exists.
 CHIPS = [("H100", "h100", BLUE, "o"), ("H200", "h200", NAVY, "s"), ("RTX Pro 6000", "rtxpro6000", GREEN, "^"),
-         ("Trainium2", "trn2", ORANGE, "D")]
+         ("Trainium2，1 颗芯片", "trn2", ORANGE, "D"), ("Trainium2，2 颗芯片", "trn2_2chip", "#B35C00", "v")]
 # instance, USD per hour, chips per instance, how it is bought (EC2 Linux prices, docs/speed.md#cost-per-million-decisions)
 PRICES = {"H100": [("p5.48xlarge（8 块 H100）", 55.04, 8, "按需"), ("p5.48xlarge（8 块 H100）", 47.76, 8, "Capacity Block，us-east-2")],
           "H200": [("p5en.48xlarge（8 块 H200）", 63.296, 8, "按需")],
           "RTX Pro 6000": [("g7e.4xlarge（1 块 RTX Pro 6000）", 3.99816, 1, "按需")],
-          "Trainium2": [("trn2.3xlarge（1 颗 Trainium2）", 2.235, 1, "Capacity Block，sa-east-1")]}
+          "Trainium2，1 颗芯片": [("trn2.3xlarge（1 颗 Trainium2）", 2.235, 1, "Capacity Block，sa-east-1")],
+          # one server over two chips (TP=8, chips 0-1 of a trn2.48xlarge), priced as two chips at the trn2.3xlarge rate
+          "Trainium2，2 颗芯片": [("2 颗芯片，按 trn2.3xlarge 价格", 2 * 2.235, 2, "Capacity Block，sa-east-1")]}
 
 
 def speed_runs():
@@ -262,7 +264,7 @@ def fig_chips(path):
         tp.text(x * 1.25, y, text, va="center", fontsize=8.5, color="#333")
         last = y
     for ax, xl, yl, title in ((ln, "提示词长度（token）", "单次决策延迟 p50", "一次一个请求"),
-                              (tp, "并发请求数", "每秒处理的提示词 token", "吞吐（一块芯片）"),
+                              (tp, "并发请求数", "每秒处理的提示词 token", "吞吐（一个服务，512 token 随机提示词）"),
                               (lat, "并发请求数", "每个请求的延迟 p50", "负载下的延迟")):
         ax.set_xscale("log", base=2)
         ax.set_xlabel(xl); ax.set_ylabel(yl); ax.set_title(title, loc="left", fontsize=11)
@@ -278,7 +280,8 @@ def fig_chips(path):
         ax.legend(fontsize=8.5, frameon=False)
     tp.set_ylim(0, 12500); tp.set_xlim(right=400)
     tp.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:,.0f}"))
-    tp.legend(fontsize=8, frameon=False, loc="center", bbox_to_anchor=(0.5, 0.62))
+    if any(not runs[label]["stress"] for label, *_ in CHIPS):      # dashed lines need their legend
+        tp.legend(fontsize=8, frameon=False, loc="center", bbox_to_anchor=(0.5, 0.62))
     fig.tight_layout()
     fig.savefig(path, bbox_inches="tight"); plt.close(fig)
 
