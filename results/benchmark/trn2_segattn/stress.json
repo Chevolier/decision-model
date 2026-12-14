@@ -1,6 +1,6 @@
 {
   "config": {
-    "model": "/home/ssm-user/models/gemma-4-31B-it",
+    "model": "~/models/gemma-4-31B-it",
     "out": "results/benchmark/trn2",
     "url": "http://localhost:8000",
     "tokens": 512,
