@@ -25,6 +25,7 @@ reduce-scatter after each block).
 
 import logging
 import math
+import os
 
 import torch
 from torch import nn
@@ -52,6 +53,10 @@ from vllm_neuron.nn.embedding import VocabDimShardedEmbedding
 
 from .config import Gemma4Config
 from .kv_write import gather_kv, write_kv
+from .prefill_attention import segmented_prefill_attention
+
+# Segmented prefill attention: "gemma4" (prefill_attention.py, the default) or "plugin" (NF.segmented_attention).
+_PREFILL_ATTENTION = os.environ.get("GEMMA4_PREFILL_ATTENTION", "gemma4").strip().lower()
 
 logger = logging.getLogger(__name__)
 
@@ -465,11 +470,10 @@ class Gemma4Attention(nn.Module):
             k_flat = k.reshape(-1, self.head_dim).to(self.cache_dtype)
             v_flat = v.reshape(-1, self.head_dim).to(self.cache_dtype)
 
-        write_kv(
+        token = write_kv(
             self.kv_flat, k_flat, v_flat, block_indices, position_indices,
             self.num_key_value_heads_per_rank, self.kv_dims,
         )
-        k_cache_r, v_cache_r = self._kv_views()
 
         # Step 6: Attention
         # Segmented (chunked) prefill: gate on the INT kv_segment_size ONLY
@@ -478,7 +482,24 @@ class Gemma4Attention(nn.Module):
         # which is what blocked chunked prefill >16K). NF.segmented_attention
         # routes head_dim>128 (gemma4 is 256/512) to its trace-safe static-shape
         # path, handling GQA + sliding window + causal over the paged KV cache.
-        if kv_segment_size:
+        if kv_segment_size and _PREFILL_ATTENTION == "gemma4" and self.cache_dtype not in (
+            torch.float8_e4m3fn, torch.float8_e5m2
+        ):
+            # prefill_attention.py: reads the cache with the gather kernel, only the window's blocks on sliding
+            # layers, grouped GQA; the same float32 math as the plugin's fallback below.
+            attn_output = segmented_prefill_attention(
+                q,
+                self.kv_flat,
+                self.kv_dims,
+                block_table,
+                cached_seq_len,
+                block_size,
+                self.scaling,
+                sliding_window=self.sliding_window,
+                after=token,
+            )
+        elif kv_segment_size:
+            k_cache_r, v_cache_r = self._kv_views()
             attn_output = NF.segmented_attention(
                 q,
                 k_cache=k_cache_r,

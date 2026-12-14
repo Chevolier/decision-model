@@ -1,4 +1,12 @@
 This directory is a copy of contrib/models/gemma4 from vLLM Neuron (https://github.com/vllm-project/vllm-neuron),
-release 0.32.0.1.3.0, as shipped in the Neuron DLAMI under /source-repos. Apache License 2.0. It is unchanged; its
-README credits the model code to Armin Agha-Ebrahim (GitHub: arminagha1234). Install it with
-`pip install --no-deps -e neuron/gemma4` (the README's `contrib/models/gemma4` path refers to the upstream layout).
+release 0.32.0.1.3.0, as shipped in the Neuron DLAMI under /source-repos. Apache License 2.0. Its README credits the
+model code to Armin Agha-Ebrahim (GitHub: arminagha1234). Install it with `pip install --no-deps -e neuron/gemma4`
+(the README's `contrib/models/gemma4` path refers to the upstream layout).
+
+Changes from the upstream copy:
+- src/prefill_attention.py (new): segmented prefill attention that reads the paged KV cache with the NKI gather
+  kernel, gathers only the window's blocks on sliding-window layers and groups GQA without expanding K/V. Same float32
+  math as the plugin's torch fallback.
+- src/model.py: forward_prefill uses it for segmented prefill (GEMMA4_PREFILL_ATTENTION=plugin restores
+  NF.segmented_attention); FP8 caches keep the plugin path.
+- test/unit/test_prefill_attention.py (new): the new attention against the plugin's fallback on CPU.

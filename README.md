@@ -152,7 +152,7 @@ $VENV/bin/python neuron/decision_client.py --model ~/models/gemma4-31b-decision 
     --head ~/models/gemma4-31b-decision/scoring_head.json --out outputs/neuron/od
 ```
 
-With the base model (zero-shot), OpenDecisions Capability is 72.9 on Trainium2 against 72.7 on GPU. One decision takes 166 ms at 128 prompt tokens, 260 ms at 512 and 700 ms at 2,048; one instance answers about 3.6 OpenDecisions questions per second. The LoRA merge reproduces the trained checkpoint: the merged ce/checkpoint-800 served by vLLM on a GPU scores 87.7 on OpenDecisions at T = 1, the same as the unmerged evaluation. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
+With the base model (zero-shot), OpenDecisions Capability is 72.7 on Trainium2 against 72.7 on GPU. One decision takes 121 ms at 128 prompt tokens, 191 ms at 512 and 607 ms at 2,048; one instance answers about 5.2 OpenDecisions questions per second. These numbers include a faster prefill attention for Gemma 4 in `neuron/gemma4`. The LoRA merge reproduces the trained checkpoint: the merged ce/checkpoint-800 served by vLLM on a GPU scores 87.7 on OpenDecisions at T = 1, the same as the unmerged evaluation. Setup, accuracy checks and benchmarks: [docs/trn2_deployment.md](docs/trn2_deployment.md).
 
 ## Speed and cost per chip
 
@@ -163,11 +163,11 @@ The merged Gemma-4-31B-it decision model, one full model per chip (nothing split
 | H100 (p5.48xlarge, one GPU) | vLLM 0.32.0 | 57 ms | 25.3 | 10,578 | $76 on demand |
 | H200 (p5en.48xlarge, one GPU) | vLLM 0.32.0 | 56 ms | 25.8 | 10,283 | $85 on demand |
 | RTX Pro 6000 (g7e.4xlarge) | vLLM 0.32.0 | 103 ms | 13.8 | 5,789 | $81 on demand |
-| Trainium2 (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 260 ms | 3.6 | 1,533 | $170 (Capacity Block) |
+| Trainium2 (trn2.3xlarge) | vLLM Neuron 0.32.0.1.3.0 | 191 ms | 5.2 | 2,730 | $121 (Capacity Block) |
 
 - A decision is one prefill, so it is compute-bound: the H100 and H200 are equally fast. Each GPU saturates at 8–16 requests in flight, and beyond that latency only grows.
 - One server per GPU scales linearly: 8 servers on a p5en.48xlarge answer 205.7 OpenDecisions questions/s, about 740,000 decisions per hour.
-- The Trainium2 row is the existing Trainium2 measurement (concurrency 1–8); its stress test is still to be run.
+- Trainium2 prefills one sequence per step, so its throughput is flat from 1 to 128 requests in flight. Its prefill attention was rewritten for Gemma 4's head dims (from 260 ms and 3.6 questions/s before, [docs/trn2_deployment.md](docs/trn2_deployment.md#performance)).
 - Method, latency against prompt length, the stress test up to 128 concurrent requests, and prices: [docs/speed.md](docs/speed.md).
 
 ![Speed per chip](results/benchmark/chips.png)

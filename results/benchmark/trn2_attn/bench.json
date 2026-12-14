@@ -1,0 +1,90 @@
+{
+  "config": {
+    "model": "/home/ssm-user/models/gemma-4-31B-it",
+    "data": "/home/ssm-user/Strands-Decider/data/OpenDecisions/opendecisions.jsonl",
+    "out": "outputs/neuron/bench_attn",
+    "url": "http://localhost:8000",
+    "top_k": 64,
+    "lengths": "128,256,512,1024,2048,4000",
+    "reps": 5,
+    "concurrency": "1,4",
+    "items": 200,
+    "seed": 0
+  },
+  "length_sweep": [
+    {
+      "prompt_tokens": 128,
+      "reps": 5,
+      "latency_p50_s": 0.12286516895983368,
+      "latency_min_s": 0.12101641105255112,
+      "latency_max_s": 0.1240240809856914,
+      "prefill_tokens_per_s": 1041.7924061280944
+    },
+    {
+      "prompt_tokens": 256,
+      "reps": 5,
+      "latency_p50_s": 0.13892530999146402,
+      "latency_min_s": 0.13838274002773687,
+      "latency_max_s": 0.14105308998841792,
+      "prefill_tokens_per_s": 1842.7167808063873
+    },
+    {
+      "prompt_tokens": 512,
+      "reps": 5,
+      "latency_p50_s": 0.19267212401609868,
+      "latency_min_s": 0.19108080095611513,
+      "latency_max_s": 0.1949578810017556,
+      "prefill_tokens_per_s": 2657.3641756148386
+    },
+    {
+      "prompt_tokens": 1024,
+      "reps": 5,
+      "latency_p50_s": 0.308639575028792,
+      "latency_min_s": 0.3080276530236006,
+      "latency_max_s": 0.3090028029982932,
+      "prefill_tokens_per_s": 3317.7858021106795
+    },
+    {
+      "prompt_tokens": 2048,
+      "reps": 5,
+      "latency_p50_s": 0.6058869960252196,
+      "latency_min_s": 0.6055669630295597,
+      "latency_max_s": 0.6081964370096102,
+      "prefill_tokens_per_s": 3380.168271369788
+    },
+    {
+      "prompt_tokens": 4000,
+      "reps": 5,
+      "latency_p50_s": 1.2105790940113366,
+      "latency_min_s": 1.2079794490127824,
+      "latency_max_s": 1.2139027550001629,
+      "prefill_tokens_per_s": 3304.2037647831226
+    }
+  ],
+  "concurrency_sweep": [
+    {
+      "concurrency": 1,
+      "questions": 200,
+      "wall_s": 44.00455976399826,
+      "questions_per_s": 4.544983544265049,
+      "prompt_tokens_per_s": 1953.7293512554954,
+      "mean_prompt_tokens": 429.865,
+      "latency_p50_s": 0.19322262448258698,
+      "latency_p90_s": 0.31181941482354886,
+      "latency_p99_s": 0.6071022416069172,
+      "items_with_missing_letters": 126
+    },
+    {
+      "concurrency": 4,
+      "questions": 200,
+      "wall_s": 42.394803036004305,
+      "questions_per_s": 4.717559362881048,
+      "prompt_tokens_per_s": 1963.3302678470202,
+      "mean_prompt_tokens": 416.175,
+      "latency_p50_s": 0.8150068405084312,
+      "latency_p90_s": 1.17758074341109,
+      "latency_p99_s": 1.353814128289232,
+      "items_with_missing_letters": 127
+    }
+  ]
+}

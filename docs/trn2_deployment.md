@@ -55,7 +55,7 @@ $VENV/bin/python neuron/check_against_hf.py --model ~/models/gemma-4-31B-it --ru
 
 `neuron/serve_gemma4_decision.sh` starts from the contrib model's tested configuration and changes three things:
 - **Log-probabilities on:** `--max-logprobs 64`, `--logprobs-mode raw_logprobs` and `neuron_config.max_logprobs`.
-- **Prefill buckets `128,256,512,1024,2048`:** a prefill chunk is padded to the smallest bucket that fits, and the largest bucket is the prefill segment. The contrib default is a single 512 bucket.
+- **Prefill buckets `128,256,384,512,768,1024,2048`:** a prefill chunk is padded to the smallest bucket that fits, and the largest bucket is the prefill segment. The contrib default is a single 512 bucket.
 - **`--max-model-len 4096`:** OpenDecisions prompts are 1730 tokens at most.
 
 It keeps the rest of the contrib configuration:
@@ -65,18 +65,11 @@ It keeps the rest of the contrib configuration:
 - on-device greedy sampling;
 - `--max-num-seqs 4`.
 
-Environment overrides are listed in the script's header (`PREFILL_BUCKETS`, `MAX_MODEL_LEN`, `MAX_NUM_SEQS`, `MAX_LOGPROBS`, `PORT`).
+Environment overrides are listed in the script's header (`PREFILL_BUCKETS`, `MAX_MODEL_LEN`, `MAX_NUM_SEQS`, `MAX_LOGPROBS`, `PORT`, `LNC`, `TP`, `EXTRA_ARGS`).
+
+Send greedy requests (`temperature=0`, as every client here does). With `all_greedy` on-device sampling, a request at another temperature goes to the host sampler, which fails with a device mismatch and stops the server.
 
 The client can be used from other code: `DecisionClient(url, head).decide(kind, prompt_ids(...), n_options)` returns the option probabilities, the request latency and the raw top-k (`neuron/decision_client.py`).
-
-### Startup time
-
-The first start of a configuration compiles its graphs. Later starts reuse the compile cache in `~/.cache/vllm/neuron`.
-
-| Prefill buckets | First start (compilation) | Restart from the cache |
-|---|---:|---:|
-| `512` | 483 s | 224 s |
-| `128,256,512,1024,2048` (default) | 640 s | not measured |
 
 ## Accuracy
 
@@ -105,39 +98,86 @@ Accuracy per type is choice 87.6%, yes/no 90.3% and score 74.7%. The calibration
 
 ## Performance
 
-Measured with `neuron/bench_decision.py` against the server: zero-shot head, top-64 log-probabilities, prefix caching on. Each concurrency level uses a different slice of a shuffled OpenDecisions, so the cache only reuses the shared system prompt. The full numbers are in [neuron/results/](../neuron/results/).
+Measured with the same client code as on GPUs ([speed.md](speed.md)):
+- `neuron/bench_decision.py`: latency against prompt length, and throughput on OpenDecisions prompts at concurrency 1–8, with a different slice of a shuffled OpenDecisions for each level;
+- `neuron/stress_decision.py`: 512-token random prompts at concurrency 1–128.
+
+Zero-shot head, top-64 log-probabilities, prefix caching on. The results are in [results/benchmark/trn2/](../results/benchmark/trn2/) (current), `results/benchmark/trn2_attn/` (new attention, five buckets) and `results/benchmark/trn2_baseline/` (the contrib model as shipped).
+
+### What was optimized
+
+1. **Prefill attention** (`neuron/gemma4/src/prefill_attention.py`). Gemma 4's head dims (256, 512) are above the 128 that vLLM Neuron's NKI attention kernels take, so segmented prefill fell back to the plugin's torch implementation. In every layer that fallback:
+   - gathers the whole block-table span (`max_model_len` = 4096 tokens), even for a 128-token prompt;
+   - copies K and V for every query head;
+   - computes in float32 over all of it.
+
+   The replacement keeps the float32 math and the masks, and changes what it reads:
+   - it reads the cache with the NKI gather kernel, as the decode path does;
+   - the 50 sliding-window layers read only the blocks their 1024-token window can see (about 1.2k–3k tokens, depending on the bucket);
+   - GQA is grouped instead of expanded.
+
+   `GEMMA4_PREFILL_ATTENTION=plugin` switches back to the plugin's attention. `test/unit/test_prefill_attention.py` checks the new attention against the plugin's on CPU.
+2. **Prefill buckets** `128,256,384,512,768,1024,2048`. 384 and 768 take the 21% and 15% of OpenDecisions prompts that otherwise pad to 512 and 1024.
+
+Accuracy is unchanged: full OpenDecisions Capability 72.7, against 72.9 before (per-type accuracy within 0.2 points). On the 12 questions whose letter log-probabilities moved most, the new path is as close to the Hugging Face reference as the old one: mean option-probability TVD 0.065 against 0.127.
 
 **Latency of one decision against prompt length** (one request at a time, random tokens, never cached; p50 of 5):
 
-| Prompt tokens | Bucket `512` only | Buckets `128…2048` (default) |
+| Prompt tokens | Contrib model, buckets `128…2048` | New attention, 5 buckets | **Now** (new attention, 7 buckets) | H100 |
+|---:|---:|---:|---:|---:|
+| 128 | 166 ms | 123 ms | **121 ms** | 35 ms |
+| 256 | 194 ms | 139 ms | **138 ms** | 37 ms |
+| 512 | 260 ms | 193 ms | **191 ms** | 57 ms |
+| 1024 | 393 ms | 309 ms | **309 ms** | 111 ms |
+| 2048 | 699 ms | 606 ms | **607 ms** | 210 ms |
+| 4000 | 1392 ms | 1211 ms | **1209 ms** | 407 ms |
+
+**Throughput on OpenDecisions prompts** (questions/s, then latency p50 / p99 in ms; 200 questions per level; prompts average 425 tokens):
+
+| Concurrency | Contrib model | **Now** |
 |---:|---:|---:|
-| 128 | 263 ms | **166 ms** |
-| 256 | 259 ms | **194 ms** |
-| 512 | 258 ms | 260 ms |
-| 1024 | 516 ms | **393 ms** |
-| 2048 | 1026 ms | **699 ms** |
-| 4000 | 2045 ms | **1392 ms** |
+| 1 | 3.48 (259 / 700) | **4.93** (173 / 607) |
+| 2 | 3.60 (514 / 1,088) | **5.01** (359 / 843) |
+| 4 | 3.60 (1,093 / 1,530) | **5.08** (775 / 1,217) |
+| 8 | 3.64 (2,121 / 2,947) | **5.15** (1,473 / 2,268) |
 
-**Throughput on OpenDecisions prompts** (200 questions per level; prompts average 425 tokens, median 328, p99 1229, max 1730):
+The full OpenDecisions run (2352 questions, 1.0M prompt tokens, concurrency 4) took 456 s: 5.16 questions/s, against 2.99 with the contrib model and a single 512 bucket.
 
-| Concurrency | Bucket `512`: questions/s | tokens/s | latency p50 / p99 | Buckets `128…2048`: questions/s | tokens/s | latency p50 / p99 |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 2.83 | 1217 | 261 / 773 ms | **3.48** | 1496 | 259 / 700 ms |
-| 2 | 2.97 | 1234 | 516 / 1278 ms | 3.60 | 1497 | 514 / 1088 ms |
-| 4 | 3.02 | 1272 | 1281 / 1792 ms | 3.60 | 1517 | 1093 / 1530 ms |
-| 8 | 3.01 | 1267 | 2563 / 3588 ms | **3.64** | 1533 | 2121 / 2947 ms |
+**Stress test** (512-token random prompts; prompt tokens/s, questions/s, latency p50 / p99):
 
-The full OpenDecisions run (single 512 bucket, concurrency 4) took 787 s for 2352 questions and 1.0M prompt tokens: 2.99 questions/s.
+| Concurrency | Contrib model | **Now** |
+|---:|---:|---:|
+| 1 | 2,000, 3.9 (256 / 258 ms) | **2,661, 5.2** (192 / 196 ms) |
+| 2 | 2,038, 4.0 (502 / 506 ms) | **2,727, 5.3** (375 / 380 ms) |
+| 8 | 2,038, 4.0 (2,008 / 2,020 ms) | **2,718, 5.3** (1,507 / 1,516 ms) |
+| 32 | 2,038, 4.0 (8,034 / 8,068 ms) | **2,719, 5.3** (6,020 / 6,047 ms) |
+| 128 | 2,037, 4.0 (32,166 / 32,212 ms) | **2,722, 5.3** (24,064 / 24,134 ms) |
+
+No request failed. All levels (1–128) are in `results/benchmark/trn2/stress.md`.
 
 What sets these numbers:
-- **Each prefill segment has a fixed cost.**
-  - With one 512 bucket, every prompt of up to 512 tokens costs the same ~258 ms, and longer prompts cost 258 ms per 512 tokens.
-  - Smaller buckets help short prompts.
-  - Larger buckets process long prompts at up to ~2.9k tokens/s, against 2.0k with 512-token segments.
-- **Concurrency does not add throughput.** vLLM Neuron prefills one sequence at a time ("Neuron only supports chunking prefills with batch size 1"). A decision is only a prefill, so requests queue: latency grows linearly with concurrency and throughput stays at ~3.6 questions/s. Run at concurrency 1–2 for latency, or keep a short queue for throughput.
-- **Capacity.** One `trn2.3xlarge` decides about 13k OpenDecisions-sized questions per hour with the default buckets. Throughput scales with the number of instances.
-- **Against GPUs.** The same client and benchmark against vLLM 0.32.0 on one GPU (merged LoRA, one full model per GPU) give 57 ms at 512 tokens and 25.3 OpenDecisions questions/s on an H100, the same on an H200, and 103 ms and 13.8 questions/s on an RTX Pro 6000. One Trainium2 chip has about 15% of an H100's throughput and costs about twice as much per decision ($170 against $76–85 per million). Tables, the stress test and prices: [speed.md](speed.md).
-- **Why it isn't faster.** 260 ms for 512 tokens is about 20% of the chip's BF16 peak for a 31B model. Gemma 4's head dims (256 and 512) are above the 128 that the plugin's NKI attention kernels accept, so attention runs in PyTorch.
+- **Concurrency does not add throughput.** vLLM Neuron prefills one sequence per step (`max_prefills_per_batch = 1` in its scheduler). A decision is only a prefill, so requests queue: latency grows linearly with concurrency, and throughput is flat from 1 to 128 requests in flight. Serve at concurrency 1–2.
+- **Each prefill step has a fixed cost of about 120 ms.** Larger segments are more efficient: about 3.3k tokens/s at 1024–4000 tokens, against 2.7k at 512 and 1.1k at 128.
+- **Where a step's time goes.** A device profile of a 512-token step (`/start_profile`, rank 0) shows:
+  - 179 ms on the device; the client sees about 192 ms;
+  - the tensor engine busy 50% of the time (27% MFU);
+  - collectives about 12 ms;
+  - power and activity throttling active for almost all of the step, with the tensor engine limited to 81% utilization.
+- **Against GPUs.** One Trainium2 chip reaches 26% of an H100's prompt tokens/s in the stress test (2,730 against 10,578) and 20% on OpenDecisions prompts (5.15 against 25.3 questions/s). Before these changes it was 19% and 14%. The cost per million decisions went from $170 to $121, against $66–85 on GPUs ([speed.md](speed.md)).
+- **Capacity.** One `trn2.3xlarge` decides about 18.5k OpenDecisions-sized questions per hour.
+
+### Startup time
+
+The first start of a configuration compiles its graphs (`~/.cache/vllm/neuron`); later starts reuse them.
+
+| Configuration | First start (compilation) |
+|---|---:|
+| Contrib model, bucket `512` | 483 s (224 s from the cache) |
+| Contrib model, buckets `128…2048` | 640 s |
+| New attention, buckets `128…2048` | 874 s |
+| New attention, 7 buckets (default) | 747 s |
+
+The first start after a reboot can take several more minutes, because the 62 GB of weights are read from a cold EBS volume (about 130 MB/s).
 
 ## Serving a trained checkpoint
 
@@ -162,7 +202,7 @@ It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `t
 
 | File | Role |
 |---|---|
-| `neuron/gemma4/` | Gemma 4 31B (text) for vLLM Neuron, copied unchanged from vLLM Neuron's `contrib/models/gemma4` (release 0.32.0.1.3.0, Apache-2.0; see its README for the model notes) |
+| `neuron/gemma4/` | Gemma 4 31B (text) for vLLM Neuron, from vLLM Neuron's `contrib/models/gemma4` (release 0.32.0.1.3.0, Apache-2.0), with the new prefill attention (`src/prefill_attention.py`; changes listed in its `NOTICE`) |
 | `neuron/serve_gemma4_decision.sh` | starts the server (TP=4, LNC=2, log-probabilities, prefill buckets) |
 | `neuron/decision_neuron.py` | the `generic_decision_chat` prompt and the letter head on the host |
 | `neuron/decision_client.py` | async client for the server, and OpenDecisions predictions and scoring |
@@ -175,9 +215,12 @@ It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `t
 
 ## Limits and next steps
 
+- **Prefill batching.** This is the largest remaining step. vLLM Neuron prefills one sequence per step. Packing several decisions into one 2048-token segment would run them at the ~3.3k tokens/s of large segments, against about 2.1k on OpenDecisions now: about 1.5 times the throughput, close to GPU cost per decision. It needs changes in three places:
+  - the plugin's scheduler (`max_prefills_per_batch`);
+  - the runner's prefill metadata;
+  - the model's prefill attention (one block table and prior length per sequence, and a block-diagonal mask).
+- **LNC=1 (8 physical cores, TP=8).** Not available: the contrib model's NKI KV-cache kernels do not compile at LNC=1 (`NCC_INKI009 Unrecognized DRAM input location`).
 - **Weights.** BF16 only: the contrib model loads no FP8 checkpoints, and an FP8 KV cache does not work with prefix caching. FP8 weights would halve the weight memory and could allow TP=2 with two replicas per chip.
-- **Prefill batching.** Prefill runs one sequence at a time. Packing several short decisions into one prefill segment would raise throughput, but the plugin does not do it today.
-- **Buckets.** More bucket sizes (for example 384, near the median OpenDecisions prompt) would cut padding further, at the cost of more compilation.
+- **Compute efficiency.** The tensor engine is busy half of each prefill step (27% MFU), and the chip is power-throttled for most of it. Attention kernels for head dims 256/512 and fewer collectives per layer would help.
 - **Trained checkpoints.** The merge is verified on a real checkpoint on GPU; serving a merged checkpoint on Trainium2 is not measured yet (see above).
-- **Stress test.** `neuron/stress_decision.py` (random-token prompts, concurrency 1 to 128) has been run on GPUs only ([speed.md](speed.md)); run it here and put the results in `results/benchmark/trn2/`.
 - **Text only.** The vision and audio towers are not served.
