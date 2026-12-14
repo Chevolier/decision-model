@@ -54,9 +54,12 @@ from vllm_neuron.nn.embedding import VocabDimShardedEmbedding
 from .config import Gemma4Config
 from .kv_write import gather_kv, write_kv
 from .prefill_attention import segmented_prefill_attention
+from .packed_prefill_attention import packed_prefill_attention, packed_prefill_attention_nki, packed_prefill_mask
 
 # Segmented prefill attention: "gemma4" (prefill_attention.py, the default) or "plugin" (NF.segmented_attention).
 _PREFILL_ATTENTION = os.environ.get("GEMMA4_PREFILL_ATTENTION", "gemma4").strip().lower()
+# Full (packed) prefill attention: "torch" (float32, dense mask) or "nki" (the nkilib flash attention kernel).
+_PACKED_ATTENTION = os.environ.get("GEMMA4_PACKED_ATTN", "torch")
 
 logger = logging.getLogger(__name__)
 
@@ -515,43 +518,16 @@ class Gemma4Attention(nn.Module):
                 sink=None,
             )
         else:
-            # Full prefill: expand KV for GQA + torch SDPA (head_dim 256/512
-            # exceeds the NKI flash-attention limit of 128).
-            nkv_heads = k.shape[0]
-            k = (
-                k.unsqueeze(1)
-                .expand(nkv_heads, self.num_key_value_groups, tokens, self.head_dim)
-                .reshape(self.num_attention_heads_per_rank, tokens, self.head_dim)
-            )
-            v = (
-                v.unsqueeze(1)
-                .expand(nkv_heads, self.num_key_value_groups, tokens, self.head_dim)
-                .reshape(self.num_attention_heads_per_rank, tokens, self.head_dim)
-            )
-
-            # q, k, v: [Nh, T, Dh]; the attention matmuls expect [..., S, Dh]
-            if self.sliding_window is not None:
-                # Build sliding window causal mask: attend only within window
-                row_idx = torch.arange(tokens, device=hidden_states.device).unsqueeze(1)
-                col_idx = torch.arange(tokens, device=hidden_states.device).unsqueeze(0)
-                causal = col_idx <= row_idx
-                in_window = (row_idx - col_idx) < self.sliding_window
-                mask = causal & in_window  # [T, T]
-                attn_mask = torch.where(
-                    mask, torch.zeros(1, dtype=self.dtype, device=hidden_states.device),
-                    torch.full((1,), float("-inf"), dtype=self.dtype, device=hidden_states.device),
+            # Full prefill (no cached tokens). The mask comes from positions and slots, so a step that packs
+            # several new prompts keeps them apart; with one prompt it is the plain causal (sliding) mask.
+            # Grouped GQA in float32, see packed_prefill_attention.py.
+            if _PACKED_ATTENTION == "nki":
+                attn_output = packed_prefill_attention_nki(
+                    q, k, v, positions, self.scaling, sliding_window=self.sliding_window
                 )
-                attn_output = self._manual_sdpa(q, k, v, attn_mask)
             else:
-                # Build causal mask explicitly
-                row_idx = torch.arange(tokens, device=hidden_states.device).unsqueeze(1)
-                col_idx = torch.arange(tokens, device=hidden_states.device).unsqueeze(0)
-                causal_mask = torch.where(
-                    col_idx <= row_idx,
-                    torch.zeros(1, dtype=self.dtype, device=hidden_states.device),
-                    torch.full((1,), float("-inf"), dtype=self.dtype, device=hidden_states.device),
-                )
-                attn_output = self._manual_sdpa(q, k, v, causal_mask)
+                mask = packed_prefill_mask(positions, slot_mapping, block_size, self.sliding_window)
+                attn_output = packed_prefill_attention(q, k, v, mask, self.scaling)
         # attn_output: [Nh, T, Dh]
 
         # Reshape to [T, H] for output projection

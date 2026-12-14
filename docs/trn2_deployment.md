@@ -1,9 +1,9 @@
-# Serving the decision model on AWS Trainium2 (Gemma-4-31B-it, trn2.3xlarge)
+# Serving the decision model on AWS Trainium2 (Gemma-4-31B-it)
 
-This document covers serving the decision model on one `trn2.3xlarge` with vLLM Neuron, and its accuracy and speed there.
+This document covers serving the decision model on Trainium2 with vLLM Neuron, on one chip (`trn2.3xlarge`) or one server over two chips, and its accuracy and speed there.
 
 - Model: Gemma-4-31B-it in BF16.
-- Instance: one Trainium2 chip, 4 logical NeuronCores at LNC=2, 96 GB of HBM.
+- Instance: one Trainium2 chip, 4 logical NeuronCores at LNC=2, 96 GB of HBM (TP=4); or two chips at TP=8 ([Serving on two chips](#serving-on-two-chips)).
 - Prompt: `generic_decision_chat`, with the letter readout.
 
 Everything here was measured with the base model (zero-shot readout). A trained LoRA checkpoint is served the same way after it is merged ([Serving a trained checkpoint](#serving-a-trained-checkpoint)). That path is only tested on synthetic weights, because no trained checkpoint was available on the instance.
@@ -37,7 +37,7 @@ sudo $VENV/bin/pip install --no-deps --no-build-isolation -e neuron/gemma4
 $VENV/bin/hf download google/gemma-4-31B-it --local-dir ~/models/gemma-4-31B-it
 $VENV/bin/hf download jgeuter/OpenDecisions --repo-type dataset --local-dir data/OpenDecisions
 
-# 3. serve (OpenAI-compatible, port 8000)
+# 3. serve (OpenAI-compatible, port 8000; up to 8 prompts per prefill step)
 neuron/serve_gemma4_decision.sh ~/models/gemma-4-31B-it
 
 # 4. OpenDecisions through the server: predictions.jsonl, requests.jsonl, score.txt / score.json, summary.json
@@ -99,72 +99,101 @@ Accuracy per type is choice 87.6%, yes/no 90.3% and score 74.7%. The calibration
 ## Performance
 
 Measured with the same client code as on GPUs ([speed.md](speed.md)):
-- `neuron/bench_decision.py`: latency against prompt length, and throughput on OpenDecisions prompts at concurrency 1–8, with a different slice of a shuffled OpenDecisions for each level;
-- `neuron/stress_decision.py`: 512-token random prompts at concurrency 1–128.
+- `neuron/bench_decision.py`: latency against prompt length, and throughput on OpenDecisions prompts at concurrency 1–32, with a different slice of a shuffled OpenDecisions for each level;
+- `neuron/stress_decision.py`: 512-token random prompts at concurrency 1–128;
+- `neuron/decision_client.py`: the full OpenDecisions run (2,352 questions, 1.0M prompt tokens) at concurrency 32.
 
-Zero-shot head, top-64 log-probabilities, prefix caching on. The results are in [results/benchmark/trn2/](../results/benchmark/trn2/) (current), `results/benchmark/trn2_attn/` (new attention, five buckets) and `results/benchmark/trn2_baseline/` (the contrib model as shipped).
+Zero-shot head, top-64 log-probabilities, BF16 weights and activations (no FP8, like the GPU runs). The results:
+
+| Directory | Configuration |
+|---|---|
+| [results/benchmark/trn2/](../results/benchmark/trn2/) | **one chip** (trn2.3xlarge layout: TP=4, LNC=2), the default of `serve_gemma4_decision.sh`: `PACK=8`, NKI attention |
+| [results/benchmark/trn2_2chip/](../results/benchmark/trn2_2chip/) | **two chips**, one server at TP=8 (chips 0–1 of a trn2.48xlarge), same settings |
+| [results/benchmark/trn2_2chip_steps/](../results/benchmark/trn2_2chip_steps/) | the two-chip steps, one optimization at a time ([README](../results/benchmark/trn2_2chip_steps/README.md)) |
+| `results/benchmark/trn2_segattn/` | one chip, one prefill per step (`PACK=1`), segmented prefill attention, 7 buckets |
+| `results/benchmark/trn2_attn/`, `trn2_baseline/` | one chip, the steps before: new attention with five buckets; the contrib model as shipped |
 
 ### What was optimized
 
-1. **Prefill attention** (`neuron/gemma4/src/prefill_attention.py`). Gemma 4's head dims (256, 512) are above the 128 that vLLM Neuron's NKI attention kernels take, so segmented prefill fell back to the plugin's torch implementation. In every layer that fallback:
+1. **Prefill attention for the segmented path** (`neuron/gemma4/src/prefill_attention.py`, used with `PACK=1`). Gemma 4's head dims (256, 512) are above the 128 that vLLM Neuron's NKI attention kernels take, so segmented prefill fell back to the plugin's torch implementation. In every layer that fallback:
    - gathers the whole block-table span (`max_model_len` = 4096 tokens), even for a 128-token prompt;
    - copies K and V for every query head;
    - computes in float32 over all of it.
 
    The replacement keeps the float32 math and the masks, and changes what it reads:
    - it reads the cache with the NKI gather kernel, as the decode path does;
-   - the 50 sliding-window layers read only the blocks their 1024-token window can see (about 1.2k–3k tokens, depending on the bucket);
+   - the 50 sliding-window layers read only the blocks their 1024-token window can see;
    - GQA is grouped instead of expanded.
 
-   `GEMMA4_PREFILL_ATTENTION=plugin` switches back to the plugin's attention. `test/unit/test_prefill_attention.py` checks the new attention against the plugin's on CPU.
-2. **Prefill buckets** `128,256,384,512,768,1024,2048`. 384 and 768 take the 21% and 15% of OpenDecisions prompts that otherwise pad to 512 and 1024.
+   `GEMMA4_PREFILL_ATTENTION=plugin` switches back to the plugin's attention. `test/unit/test_prefill_attention.py` checks it against the plugin's on CPU.
+2. **Packing several prompts into one prefill step** (`neuron/gemma4/src/packing.py`, `PACK=8`). vLLM Neuron's scheduler runs one prefill per step (`max_prefills_per_batch = 1`), and a decision is only a prefill, so throughput was flat from 1 to 128 requests in flight. With packing, one step carries up to `PACK` whole new prompts back to back:
+   - the scheduler admits more prompts while the step stays under `PACK_TOKENS` (2,048) tokens, and puts the bucket padding on one prompt;
+   - the compiled model sees one request count per bucket: a wrapper pads the per-request tensors (sampling positions and parameters, logit mask, block tables) to `PACK` rows and cuts the logits back, so no new graph shapes are needed;
+   - attention in a packed step needs only the step's own K/V (no request has cached tokens): a query sees the keys of its own prompt, found from the positions (a prompt starts at position 0), and padding keys are dropped by their slot (`packed_prefill_attention.py`).
 
-Accuracy is unchanged: full OpenDecisions Capability 72.7, against 72.9 before (per-type accuracy within 0.2 points). On the 12 questions whose letter log-probabilities moved most, the new path is as close to the Hugging Face reference as the old one: mean option-probability TVD 0.065 against 0.127.
+   This needs single-shot prefill, so packing turns prefix caching and chunked prefill off.
+3. **Buckets and step size.** With packing the buckets are every 256 tokens up to 2,048, then 3,072 and 4,096. Steps are filled to about 2,048 tokens: on two chips that gave 15.5 questions/s against 12.2 with steps of up to 4,096 tokens and coarser buckets.
+4. **The nkilib flash attention kernel for the packed step** (`PACKED_ATTN=nki`, the default). `nkilib`'s `attention_cte` takes head dims up to 512, causal and sliding-window masks, GQA and sequence packing (per-row key bounds); vLLM Neuron's wrapper stops at head dim 128, so the plugin calls the kernel directly. Each row's bounds are `[row - position, row]`. On one core at TP=8 shapes, against the float32 torch version (`test/device_packed_attention.py`): 0.33 against 1.74 ms on a 2,048-token sliding layer, 0.63 against 1.34 ms on a global layer, 0.62 against 6.69 ms on a 4,096-token sliding layer. The largest difference is 0.016, one BF16 rounding step. The kernel uses BF16 matmuls with float32 accumulation and a float32 softmax.
+
+The sampler (logits and top-k) costs 2–3% of a step and was left as it is.
+
+**Accuracy.** Full OpenDecisions Capability 72.8 on one chip and 73.1 on two, against 72.7 before packing and 72.7 on GPU. Against the unpacked TP=8 server, 2,333 of 2,352 questions give the same answer (mean option-probability TVD 0.007). Packing does not leak between prompts: a prompt packed with Y and with Z (same lengths, same bucket) gives identical log-probabilities (`neuron/pack_check.py companions`). The small differences from running alone come from the bucket size and the other graph. `test/unit/test_packed_prefill_attention.py` checks on CPU that every packed prompt gets the attention it gets alone, and that the kernel's bounds give the same mask. `test/unit/test_packing.py` covers the padding, the wrapper and the scheduler.
 
 **Latency of one decision against prompt length** (one request at a time, random tokens, never cached; p50 of 5):
 
-| Prompt tokens | Contrib model, buckets `128…2048` | New attention, 5 buckets | **Now** (new attention, 7 buckets) | H100 |
-|---:|---:|---:|---:|---:|
-| 128 | 166 ms | 123 ms | **121 ms** | 35 ms |
-| 256 | 194 ms | 139 ms | **138 ms** | 37 ms |
-| 512 | 260 ms | 193 ms | **191 ms** | 57 ms |
-| 1024 | 393 ms | 309 ms | **309 ms** | 111 ms |
-| 2048 | 699 ms | 606 ms | **607 ms** | 210 ms |
-| 4000 | 1392 ms | 1211 ms | **1209 ms** | 407 ms |
+| Prompt tokens | Contrib model | `PACK=1`, segmented attention | **One chip** | **Two chips** (TP=8) | RTX Pro 6000 | H100 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 166 ms | 121 ms | **118 ms** | **62 ms** | 54 ms | 35 ms |
+| 256 | 194 ms | 138 ms | **117 ms** | **61 ms** | 62 ms | 37 ms |
+| 512 | 260 ms | 191 ms | **156 ms** | **80 ms** | 103 ms | 57 ms |
+| 1024 | 393 ms | 309 ms | **228 ms** | **133 ms** | 198 ms | 111 ms |
+| 2048 | 699 ms | 607 ms | **407 ms** | **240 ms** | 394 ms | 210 ms |
+| 4000 | 1392 ms | 1209 ms | **868 ms** | **451 ms** | 806 ms | 407 ms |
+
+A single request also gets faster with `PACK=8`, because a whole prompt is one step with the NKI kernel.
 
 **Throughput on OpenDecisions prompts** (questions/s, then latency p50 / p99 in ms; 200 questions per level; prompts average 425 tokens):
 
-| Concurrency | Contrib model | **Now** |
-|---:|---:|---:|
-| 1 | 3.48 (259 / 700) | **4.93** (173 / 607) |
-| 2 | 3.60 (514 / 1,088) | **5.01** (359 / 843) |
-| 4 | 3.60 (1,093 / 1,530) | **5.08** (775 / 1,217) |
-| 8 | 3.64 (2,121 / 2,947) | **5.15** (1,473 / 2,268) |
+| Concurrency | Contrib model | `PACK=1` | **One chip** | **Two chips** | RTX Pro 6000 | H100 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 3.48 (259 / 700) | 4.93 (173 / 607) | **6.23** (156 / 282) | **11.46** (80 / 167) | 10.55 | 19.03 |
+| 2 | 3.60 (514 / 1,088) | 5.01 (359 / 843) | **6.57** (295 / 499) | **12.46** (151 / 289) | 11.05 | 20.95 |
+| 4 | 3.60 (1,093 / 1,530) | 5.08 (775 / 1,217) | **8.70** (470 / 619) | **15.30** (269 / 349) | 12.89 | 24.51 |
+| 8 | 3.64 (2,121 / 2,947) | 5.15 (1,473 / 2,268) | **9.66** (756 / 1,312) | **17.54** (419 / 705) | 13.76 | 25.26 |
+| 16 | | | **9.79** (1,621 / 2,288) | **18.14** (896 / 1,186) | | |
+| 32 | | | **8.99** (3,358 / 4,478) | **17.59** (1,717 / 2,238) | | |
 
-The full OpenDecisions run (2352 questions, 1.0M prompt tokens, concurrency 4) took 456 s: 5.16 questions/s, against 2.99 with the contrib model and a single 512 bucket.
+The full OpenDecisions run at concurrency 32 took 285 s on one chip (8.25 questions/s; 5.16 with `PACK=1`, 2.99 with the contrib model) and 141 s on two (16.70).
 
 **Stress test** (512-token random prompts; prompt tokens/s, questions/s, latency p50 / p99):
 
-| Concurrency | Contrib model | **Now** |
-|---:|---:|---:|
-| 1 | 2,000, 3.9 (256 / 258 ms) | **2,661, 5.2** (192 / 196 ms) |
-| 2 | 2,038, 4.0 (502 / 506 ms) | **2,727, 5.3** (375 / 380 ms) |
-| 8 | 2,038, 4.0 (2,008 / 2,020 ms) | **2,718, 5.3** (1,507 / 1,516 ms) |
-| 32 | 2,038, 4.0 (8,034 / 8,068 ms) | **2,719, 5.3** (6,020 / 6,047 ms) |
-| 128 | 2,037, 4.0 (32,166 / 32,212 ms) | **2,722, 5.3** (24,064 / 24,134 ms) |
+| Concurrency | `PACK=1` | **One chip** | **Two chips** |
+|---:|---:|---:|---:|
+| 1 | 2,661, 5.2 (192 / 196 ms) | **3,068, 6.0** (167 / 170 ms) | **6,445, 12.6** (79 / 80 ms) |
+| 4 | 2,730, 5.3 (749 / 759 ms) | **4,089, 8.0** (500 / 507 ms) | **7,555, 14.8** (271 / 281 ms) |
+| 8 | 2,718, 5.3 (1,507 / 1,516 ms) | **4,442, 8.7** (918 / 1,067 ms) | **8,299, 16.2** (490 / 584 ms) |
+| 16 | 2,727, 5.3 (3,003 / 3,021 ms) | **4,146, 8.1** (1,964 / 2,082 ms) | **8,331, 16.3** (980 / 1,067 ms) |
+| 32 | 2,719, 5.3 (6,020 / 6,047 ms) | **3,772, 7.4** (4,322 / 4,483 ms) | **8,327, 16.3** (1,960 / 2,007 ms) |
+| 128 | 2,722, 5.3 (24,064 / 24,134 ms) | **3,639, 7.1** (17,936 / 18,180 ms) | **7,746, 15.1** (8,393 / 8,793 ms) |
 
-No request failed. All levels (1–128) are in `results/benchmark/trn2/stress.md`.
+No request failed. All levels are in the `stress.md` of each directory.
 
 What sets these numbers:
-- **Concurrency does not add throughput.** vLLM Neuron prefills one sequence per step (`max_prefills_per_batch = 1` in its scheduler). A decision is only a prefill, so requests queue: latency grows linearly with concurrency, and throughput is flat from 1 to 128 requests in flight. Serve at concurrency 1–2.
-- **Each prefill step has a fixed cost of about 120 ms.** Larger segments are more efficient: about 3.3k tokens/s at 1024–4000 tokens, against 2.7k at 512 and 1.1k at 128.
-- **Where a step's time goes.** A device profile of a 512-token step (`/start_profile`, rank 0) shows:
-  - 179 ms on the device; the client sees about 192 ms;
-  - the tensor engine busy 50% of the time (27% MFU);
-  - collectives about 12 ms;
-  - power and activity throttling active for almost all of the step, with the tensor engine limited to 81% utilization.
-- **Against GPUs.** One Trainium2 chip reaches 26% of an H100's prompt tokens/s in the stress test (2,730 against 10,578) and 20% on OpenDecisions prompts (5.15 against 25.3 questions/s). Before these changes it was 19% and 14%. The cost per million decisions went from $170 to $121, against $66–85 on GPUs ([speed.md](speed.md)).
-- **Capacity.** One `trn2.3xlarge` decides about 18.5k OpenDecisions-sized questions per hour.
+- **Concurrency now adds throughput, up to 8–16 requests in flight.** A packed step of about 2,048 tokens runs near the speed of large segments. Serve at concurrency 8–16 per server. On one chip throughput falls past 16, probably because the KV cache (30,665 tokens at `GPU_MEM_UTIL=0.90`) leaves less room for the queue; two chips have 43,752 tokens at 0.70 and stay flat to 64.
+- **Against GPUs, one chip.** 71% of an RTX Pro 6000 on OpenDecisions prompts (9.79 against 13.76 questions/s) and 77% in the stress test (4,442 against 5,789 tokens/s); 39% and 42% of an H100. Before packing it was 37% and 47% of the RTX Pro 6000.
+- **Against GPUs, two chips (one server).** Faster than an RTX Pro 6000: 1.32 times on OpenDecisions prompts (18.14 against 13.76) and 1.44 times in the stress test (8,331 against 5,789), with lower latency from 256 tokens up. 72% of an H100 on OpenDecisions prompts and 79% in the stress test. 2,048- and 4,000-token prompts take 240 and 451 ms, against 210 and 407 ms on an H100.
+- **Cost.** At $2.24 per chip-hour (Capacity Block), one chip costs about $64 per million decisions and two chips $69, against $66–85 on GPUs ([speed.md](speed.md#cost-per-million-decisions)). Two chips per server buy latency, not cost: per chip they are 7% slower than one.
+- **Where a step's time goes** (a device profile of a 512-token step with `PACK=1`, rank 0): the tensor engine busy 50% of the time (27% MFU), collectives about 12 ms, and power and activity throttling for almost all of the step.
+
+### Serving on two chips
+
+One server over two chips of a trn2.48xlarge (or any instance with more than one chip) at TP=8:
+
+```bash
+NEURON_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 TP=8 neuron/serve_gemma4_decision.sh ~/models/gemma-4-31B-it
+```
+
+`NEURON_VISIBLE_DEVICES` takes logical cores (4 per chip at LNC=2): `0,1` would give 2 cores. vLLM's multiprocessing mode does not accept `NEURON_RT_VISIBLE_CORES`. The two-chip numbers were measured with `GPU_MEM_UTIL=0.70`.
 
 ### Startup time
 
@@ -174,8 +203,9 @@ The first start of a configuration compiles its graphs (`~/.cache/vllm/neuron`);
 |---|---:|
 | Contrib model, bucket `512` | 483 s (224 s from the cache) |
 | Contrib model, buckets `128…2048` | 640 s |
-| New attention, buckets `128…2048` | 874 s |
-| New attention, 7 buckets (default) | 747 s |
+| `PACK=1`, segmented attention, 7 buckets | 747 s |
+| `PACK=8`, NKI attention, 10 buckets (default), one chip | 885 s |
+| the same, two chips at TP=8 | 594 s |
 
 The first start after a reboot can take several more minutes, because the 62 GB of weights are read from a cold EBS volume (about 130 MB/s).
 
@@ -202,25 +232,27 @@ It supports plain LoRA on linear weights only: no DoRA, no `modules_to_save`. `t
 
 | File | Role |
 |---|---|
-| `neuron/gemma4/` | Gemma 4 31B (text) for vLLM Neuron, from vLLM Neuron's `contrib/models/gemma4` (release 0.32.0.1.3.0, Apache-2.0), with the new prefill attention (`src/prefill_attention.py`; changes listed in its `NOTICE`) |
-| `neuron/serve_gemma4_decision.sh` | starts the server (TP=4, LNC=2, log-probabilities, prefill buckets) |
+| `neuron/gemma4/` | Gemma 4 31B (text) for vLLM Neuron, from vLLM Neuron's `contrib/models/gemma4` (release 0.32.0.1.3.0, Apache-2.0), with the new prefill attention (`src/prefill_attention.py`), prefill packing (`src/packing.py`) and the attention of a packed step (`src/packed_prefill_attention.py`); changes listed in its `NOTICE` |
+| `neuron/gemma4/test/device_packed_attention.py` | on a Neuron core: the NKI kernel with packing bounds against the float32 version, error and time |
+| `neuron/serve_gemma4_decision.sh` | starts the server (TP=4 or 8, LNC=2, log-probabilities, packing, prefill buckets) |
+| `neuron/pack_check.py` | through a server: each prompt packed against alone, and packed with different companions (leakage) |
 | `neuron/decision_neuron.py` | the `generic_decision_chat` prompt and the letter head on the host |
 | `neuron/decision_client.py` | async client for the server, and OpenDecisions predictions and scoring |
 | `neuron/bench_decision.py` | latency against prompt length, and throughput against concurrency |
 | `neuron/stress_decision.py` | stress test: random-token prompts, throughput and latency against concurrency (also used on GPUs) |
 | `neuron/check_against_hf.py` | letter log-probabilities compared with a Hugging Face forward on CPU |
 | `neuron/merge_lora.py` | merges a LoRA checkpoint into the base weights for serving |
-| `neuron/results/` | the measurements above (scores, benchmarks, the HF comparison) |
+| `neuron/results/`, `results/benchmark/trn2*/` | the measurements above (scores, benchmarks, the HF comparison) |
 | `tests/test_neuron_decision.py` | unit tests: head layout and formula, top-k floor, `scoring_head.json`, the prompt against ms-swift's, the LoRA merge |
 
 ## Limits and next steps
 
-- **Prefill batching.** This is the largest remaining step. vLLM Neuron prefills one sequence per step. Packing several decisions into one 2048-token segment would run them at the ~3.3k tokens/s of large segments, against about 2.1k on OpenDecisions now: about 1.5 times the throughput, close to GPU cost per decision. It needs changes in three places:
-  - the plugin's scheduler (`max_prefills_per_batch`);
-  - the runner's prefill metadata;
-  - the model's prefill attention (one block table and prior length per sequence, and a block-diagonal mask).
+- **Prefill packing** is done (`PACK=8`). What is left of it:
+  - prefix caching and chunked prefill are off while packing; a prompt is at most `MAX_MODEL_LEN` tokens and one step;
+  - on one chip throughput falls past 16 requests in flight, probably because the KV cache (30.7k tokens) leaves less room for the queue;
+  - `PACK=16` with 4,096-token steps was about as fast on two chips (18.64 against 18.14 questions/s at best, 16.48 against 16.70 on the full run), so it is not the default.
 - **LNC=1 (8 physical cores, TP=8).** Not available: the contrib model's NKI KV-cache kernels do not compile at LNC=1 (`NCC_INKI009 Unrecognized DRAM input location`).
-- **Weights.** BF16 only: the contrib model loads no FP8 checkpoints, and an FP8 KV cache does not work with prefix caching. FP8 weights would halve the weight memory and could allow TP=2 with two replicas per chip.
-- **Compute efficiency.** The tensor engine is busy half of each prefill step (27% MFU), and the chip is power-throttled for most of it. Attention kernels for head dims 256/512 and fewer collectives per layer would help.
+- **Weights.** BF16 only, like the GPU runs it is compared with: the contrib model loads no FP8 checkpoints. FP8 weights would halve the weight memory and could allow TP=2 with two replicas per chip; FP8 on the GPUs would speed them up as well.
+- **Compute efficiency.** The packed step uses an NKI attention kernel; the rest of the layer (projections, MLP, norms) is the contrib model's. Fewer collectives per layer (12 ms of a 512-token step at TP=4) and fused norms would help. The sampler is 2–3% of a step.
 - **Trained checkpoints.** The merge is verified on a real checkpoint on GPU; serving a merged checkpoint on Trainium2 is not measured yet (see above).
 - **Text only.** The vision and audio towers are not served.

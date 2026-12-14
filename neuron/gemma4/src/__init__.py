@@ -58,6 +58,9 @@ def register() -> None:
     finally:
         log.removeFilter(quiet)
     _extend_neuron_model_list()
+    from .packing import install as _install_packing
+
+    _install_packing()  # no-op unless GEMMA4_PACK_PREFILLS > 1
 
 
 __all__ = ["ARCHS", "register"]

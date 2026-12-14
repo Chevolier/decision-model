@@ -1,0 +1,138 @@
+{
+  "config": {
+    "model": "/mnt/nvme/models/gemma-4-31B-it",
+    "data": "/mnt/nvme/Strands-Decider/data/OpenDecisions/opendecisions.jsonl",
+    "out": "/mnt/nvme/results/tp8_pack8_nki/rerun",
+    "url": "http://localhost:8000",
+    "top_k": 64,
+    "lengths": "128,256,512,1024,2048,4000",
+    "reps": 5,
+    "concurrency": "1,2,4,8,16,32",
+    "items": 200,
+    "seed": 0
+  },
+  "length_sweep": [
+    {
+      "prompt_tokens": 128,
+      "reps": 5,
+      "latency_p50_s": 0.06186919599895191,
+      "latency_min_s": 0.061277157999938936,
+      "latency_max_s": 0.06365032999929099,
+      "prefill_tokens_per_s": 2068.8809339330737
+    },
+    {
+      "prompt_tokens": 256,
+      "reps": 5,
+      "latency_p50_s": 0.06115494699952251,
+      "latency_min_s": 0.06090608200065617,
+      "latency_max_s": 0.06176623099963763,
+      "prefill_tokens_per_s": 4186.0881671927345
+    },
+    {
+      "prompt_tokens": 512,
+      "reps": 5,
+      "latency_p50_s": 0.07981217400083551,
+      "latency_min_s": 0.07945551400007389,
+      "latency_max_s": 0.08084593400053564,
+      "prefill_tokens_per_s": 6415.0614415620375
+    },
+    {
+      "prompt_tokens": 1024,
+      "reps": 5,
+      "latency_p50_s": 0.13293269400128338,
+      "latency_min_s": 0.13268356300068262,
+      "latency_max_s": 0.13394347699977516,
+      "prefill_tokens_per_s": 7703.146375639644
+    },
+    {
+      "prompt_tokens": 2048,
+      "reps": 5,
+      "latency_p50_s": 0.23964186400007748,
+      "latency_min_s": 0.23941579399979673,
+      "latency_max_s": 0.24091536100058875,
+      "prefill_tokens_per_s": 8546.086087860416
+    },
+    {
+      "prompt_tokens": 4000,
+      "reps": 5,
+      "latency_p50_s": 0.4508476899991365,
+      "latency_min_s": 0.45063890799974615,
+      "latency_max_s": 0.4522232629988139,
+      "prefill_tokens_per_s": 8872.17587830529
+    }
+  ],
+  "concurrency_sweep": [
+    {
+      "concurrency": 1,
+      "questions": 200,
+      "wall_s": 17.44606570599899,
+      "questions_per_s": 11.463902714250821,
+      "prompt_tokens_per_s": 4927.930540261429,
+      "mean_prompt_tokens": 429.865,
+      "latency_p50_s": 0.08040528800029279,
+      "latency_p90_s": 0.13445479610054462,
+      "latency_p99_s": 0.16727487172083783,
+      "items_with_missing_letters": 128
+    },
+    {
+      "concurrency": 2,
+      "questions": 200,
+      "wall_s": 16.05393536700103,
+      "questions_per_s": 12.458004559498931,
+      "prompt_tokens_per_s": 5184.710047549468,
+      "mean_prompt_tokens": 416.175,
+      "latency_p50_s": 0.1506979664991377,
+      "latency_p90_s": 0.21966612640044325,
+      "latency_p99_s": 0.28929864968100444,
+      "items_with_missing_letters": 129
+    },
+    {
+      "concurrency": 4,
+      "questions": 200,
+      "wall_s": 13.072391673998936,
+      "questions_per_s": 15.299419187217376,
+      "prompt_tokens_per_s": 6447.098748397466,
+      "mean_prompt_tokens": 421.395,
+      "latency_p50_s": 0.26936923199991725,
+      "latency_p90_s": 0.3194064336008523,
+      "latency_p99_s": 0.34864589102991883,
+      "items_with_missing_letters": 129
+    },
+    {
+      "concurrency": 8,
+      "questions": 200,
+      "wall_s": 11.404080071000863,
+      "questions_per_s": 17.53758293126815,
+      "prompt_tokens_per_s": 7382.182471173359,
+      "mean_prompt_tokens": 420.935,
+      "latency_p50_s": 0.41926064549898,
+      "latency_p90_s": 0.6393441059010001,
+      "latency_p99_s": 0.7047464348198079,
+      "items_with_missing_letters": 130
+    },
+    {
+      "concurrency": 16,
+      "questions": 200,
+      "wall_s": 11.025366885998665,
+      "questions_per_s": 18.13998591321111,
+      "prompt_tokens_per_s": 7551.857535528917,
+      "mean_prompt_tokens": 416.31,
+      "latency_p50_s": 0.8960287694999352,
+      "latency_p90_s": 1.1163385621995985,
+      "latency_p99_s": 1.1859040845512923,
+      "items_with_missing_letters": 127
+    },
+    {
+      "concurrency": 32,
+      "questions": 200,
+      "wall_s": 11.36779322899929,
+      "questions_per_s": 17.593564201167833,
+      "prompt_tokens_per_s": 7631.824247003589,
+      "mean_prompt_tokens": 433.785,
+      "latency_p50_s": 1.7169981940005528,
+      "latency_p90_s": 2.035896156099625,
+      "latency_p99_s": 2.237929652820676,
+      "items_with_missing_letters": 141
+    }
+  ]
+}

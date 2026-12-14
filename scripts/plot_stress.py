@@ -100,9 +100,10 @@ def tables(runs, prices) -> str:
         for label, b in bench:
             if label not in prices:
                 continue
-            inst, usd, chips = prices[label].split(":")
+            inst, usd, chips, *used = prices[label].split(":")
             per_chip = float(usd) / int(chips)
-            q = max(w["questions_per_s"] for w in b["concurrency_sweep"])
+            used = int(used[0]) if used else 1  # chips the run uses (one server over several chips)
+            q = max(w["questions_per_s"] for w in b["concurrency_sweep"]) / used
             md.append(f"| {label} | {inst} | ${float(usd):,.2f} | ${per_chip:.2f} | {q:.2f} | {q * 3600:,.0f} | "
                       f"**${per_chip / (q * 3600) * 1e6:,.0f}** |")
     return "\n".join(md) + "\n"
@@ -113,12 +114,12 @@ def main():
     ap.add_argument("--run", action="append", required=True, help="label=path[,path]")
     ap.add_argument("--out", required=True)
     ap.add_argument("--price", action="append", default=[],
-                    help="label=instance:USD per hour:chips, for the cost table (OpenDecisions throughput)")
+                    help="label=instance:USD per hour:chips[:chips used by the run], for the cost table (OpenDecisions throughput)")
     a = ap.parse_args()
     runs = [(s.split("=", 1)[0], load(s.split("=", 1)[1])) for s in a.run]
 
     fig, (ln, tp, lat) = plt.subplots(1, 3, figsize=(16, 4.8))
-    ends = []
+    ends, sources = [], set()
     for (label, r), color in zip(runs, SERIES):
         if "bench" in r:
             rows = r["bench"]["length_sweep"]
@@ -128,6 +129,7 @@ def main():
             rows, ls, src = r["stress"]["levels"], "-", f"{r['stress']['config']['tokens']}-token random prompts"
         else:
             rows, ls, src = r["bench"]["concurrency_sweep"], "--", "OpenDecisions prompts"
+        sources.add(src)
         x = [w["concurrency"] for w in rows]
         t = [w["prompt_tokens_per_s"] for w in rows]
         p50 = [1000 * w["latency_p50_s"] for w in rows]
@@ -143,7 +145,7 @@ def main():
     style(ln, "Prompt tokens", "Latency (p50)", "One request at a time: random token ids")
     ln.set_yscale("log")
     ln.yaxis.set_major_formatter(MS)
-    style(tp, "Concurrent requests", "Prompt tokens per second", "Throughput (one chip)")
+    style(tp, "Concurrent requests", "Prompt tokens per second", "Throughput per server" + (f": {next(iter(sources))}" if len(sources) == 1 else ""))
     tp.set_ylim(bottom=0)
     tp.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
     tp.set_xlim(right=tp.get_xlim()[1] * 3)
@@ -152,10 +154,11 @@ def main():
     lat.yaxis.set_major_formatter(MS)
     for ax in (ln, lat):
         ax.legend(frameon=False, fontsize=8.5, labelcolor=INK2)
-    tp.legend(frameon=False, fontsize=8.5, labelcolor=INK2, loc="center", bbox_to_anchor=(0.45, 0.66))
+    if len(sources) > 1:  # the end labels name the series; the legend is only needed to tell the prompt sets apart
+        tp.legend(frameon=False, fontsize=8.5, labelcolor=INK2, loc="center", bbox_to_anchor=(0.45, 0.66))
     for ax in (tp, lat):
         ax.set_xticks([2 ** k for k in range(0, 8)])
-    fig.suptitle("Gemma-4-31B decision model, one model per chip: one prefill and one output token per decision",
+    fig.suptitle("Gemma-4-31B decision model, one server per run: one prefill and one output token per decision",
                  x=0.01, ha="left", color=INK, fontsize=12)
     fig.tight_layout()
     out = Path(a.out)

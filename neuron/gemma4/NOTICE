@@ -10,3 +10,15 @@ Changes from the upstream copy:
 - src/model.py: forward_prefill uses it for segmented prefill (GEMMA4_PREFILL_ATTENTION=plugin restores
   NF.segmented_attention); FP8 caches keep the plugin path.
 - test/unit/test_prefill_attention.py (new): the new attention against the plugin's fallback on CPU.
+- src/packing.py (new): prefill packing, on with GEMMA4_PACK_PREFILLS=P > 1. Patches vLLM Neuron's NeuronScheduler
+  (up to P new prompts and GEMMA4_PACK_TOKENS tokens per prefill step, one bucket padding per step) and wraps the
+  compiled model of NeuronModelRunner (prefill calls padded to P request rows, outputs cut back) so that each token
+  bucket keeps one compiled graph. Installed from register() in src/__init__.py.
+- src/packed_prefill_attention.py (new): attention of a packed full-prefill step. A float32 torch version with a
+  mask built from positions and slots, and the nkilib flash attention kernel (attention_cte, called directly
+  because vLLM Neuron's wrapper stops at head_dim 128) with per-row sequence bounds (GEMMA4_PACKED_ATTN=nki).
+- src/model.py: the full-prefill branch of forward_prefill uses that attention (it was a causal mask over the whole
+  token row, which mixes packed prompts).
+- test/unit/test_packing.py, test/unit/test_packed_prefill_attention.py (new): CPU tests of the scheduler and runner
+  patches and of the packed attention (each prompt as if alone; the kernel's bounds against the mask);
+  test/device_packed_attention.py: the kernel against the float32 version on a Neuron core.
