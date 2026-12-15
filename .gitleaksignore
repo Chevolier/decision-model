@@ -1,5 +1,5 @@
-# Placeholder credentials in the vendored decider/ test data (since removed, commit 2e7553a):
-# AWS's documented example key AKIAIOSFODNN7EXAMPLE, AKIA1234567890 and sk-live-abc123 in sample shell commands.
+# Placeholder credentials, not real keys: AWS's documented example key and made-up keys in sample shell
+# commands, in the vendored decider/ test data (only in history, removed in 2e7553a) and in commit 606c745.
 9dfcd43e08925c40da4149f92947d597eecd9946:decider/decider/probes/applications.py:generic-api-key:51
 9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:2430
 9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:339
@@ -8,3 +8,7 @@
 9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:4305
 9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:4404
 9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:generic-api-key:706
+606c7458cae9259848c3451860d88926a7afbea5:.gitleaksignore:aws-access-token:2
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:curl-auth-header:2217
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:curl-auth-header:3732
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:curl-auth-header:4293
