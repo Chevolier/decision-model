@@ -259,7 +259,7 @@ class NCCLCheckpointEngine(CheckpointEngine):
         # all participants are connected, give SUB sockets time to fully
         # establish the subscription before PUB sends metadata.
         if self.rank == 0 and self.socket is not None:
-            time.sleep(0.1)
+            time.sleep(0.1)  # nosemgrep -- polling / retry interval
 
         self._group_initialized = True
 

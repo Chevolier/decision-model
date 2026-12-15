@@ -147,7 +147,7 @@ def _patch_scheduler():
 
     stats = {"steps": 0, "prompts": {}, "tokens": 0, "why": {}}
 
-    def _log_step(self, n, tokens):
+    def _log_step(self, n, tokens):  # nosemgrep -- called above in this function
         stats["steps"] += 1
         stats["prompts"][n] = stats["prompts"].get(n, 0) + 1
         stats["tokens"] += tokens

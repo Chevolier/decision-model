@@ -268,6 +268,6 @@ class LLMSample(BaseUI):
         logger.info(f'Running sample command: {run_command}')
         run_command_in_background_with_popen(command, all_envs, log_file)
         gr.Info(cls.locale('load_alert', cls.lang)['value'])
-        time.sleep(2)
+        time.sleep(2)  # nosemgrep -- polling / retry interval
         running_task = SampleRuntime.refresh_tasks(log_file)
         return gr.update(open=True), running_task

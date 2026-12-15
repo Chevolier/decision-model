@@ -144,7 +144,7 @@ async def run(a) -> None:
     score_py = Path(a.data).with_name("score.py")
     if score_py.exists():
         for flag, name in (([], "score.txt"), (["--json"], "score.json")):
-            res = subprocess.run([sys.executable, str(score_py), str(out / "predictions.jsonl"), "--data", str(data),
+            res = subprocess.run([sys.executable, str(score_py), str(out / "predictions.jsonl"), "--data", str(data),  # nosemgrep -- argument list without a shell; arguments from local config
                                   *flag], capture_output=True, text=True, check=True)
             (out / name).write_text(res.stdout)
         print((out / "score.txt").read_text())

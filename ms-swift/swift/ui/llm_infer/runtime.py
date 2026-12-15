@@ -192,7 +192,7 @@ class Runtime(BaseUI):
                     except UnicodeDecodeError:
                         continue
                     if not latest_data:
-                        time.sleep(0.5)
+                        time.sleep(0.5)  # nosemgrep -- polling / retry interval
                         fail_cnt += 1
                         if fail_cnt > 50:
                             break
@@ -300,7 +300,7 @@ class Runtime(BaseUI):
             else:
                 command = ['pkill', '-9', '-f', log_file]
             try:
-                result = subprocess.run(command, capture_output=True, text=True)
+                result = subprocess.run(command, capture_output=True, text=True)  # nosemgrep -- argument list without a shell; arguments from local config
                 assert result.returncode == 0
             except Exception as e:
                 raise e

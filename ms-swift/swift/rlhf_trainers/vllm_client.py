@@ -123,7 +123,7 @@ class VLLMInferClient:
                 if elapsed >= total_timeout:
                     return
 
-                time.sleep(retry_interval)
+                time.sleep(retry_interval)  # nosemgrep -- polling / retry interval
 
         threads = []
         for i in range(self.num_servers):
@@ -247,7 +247,7 @@ class VLLMClient(VLLMInferClient):
             if response.status_code != 200:
                 raise Exception(f'Server {i} init failed: {response.text}')
 
-            time.sleep(0.1)
+            time.sleep(0.1)  # nosemgrep -- polling / retry interval
 
             pg = StatelessProcessGroup.create(
                 host=self.hosts[i], port=self.group_ports[i], rank=rank, world_size=world_size)

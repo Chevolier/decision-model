@@ -123,7 +123,7 @@ class ExpManager:
             logger.info(f'Running cmd: {runtime["running_cmd"]}, env: {runtime.get("env", {})}')
             os.makedirs('exp', exist_ok=True)
             log_file = os.path.join('exp', f'{exp.name}.eval.log')
-            exp.handler = subprocess.Popen(runtime['running_cmd'] + f' > {log_file} 2>&1', env=envs, shell=True)
+            exp.handler = subprocess.Popen(runtime['running_cmd'] + f' > {log_file} 2>&1', env=envs, shell=True)  # nosec B602  # nosemgrep -- developer-run script; the command is built from its own config
             self.exps.append(exp)
             self.assert_gpu_not_overlap()
             return
@@ -141,7 +141,7 @@ class ExpManager:
             logger.info(f'Running cmd: {runtime["running_cmd"]}, env: {runtime.get("env", {})}')
             os.makedirs('exp', exist_ok=True)
             log_file = os.path.join('exp', f'{exp.name}.{exp.cmd}.log')
-            exp.handler = subprocess.Popen(runtime['running_cmd'] + f' > {log_file} 2>&1', env=envs, shell=True)
+            exp.handler = subprocess.Popen(runtime['running_cmd'] + f' > {log_file} 2>&1', env=envs, shell=True)  # nosec B602  # nosemgrep -- developer-run script; the command is built from its own config
             self.exps.append(exp)
             self.assert_gpu_not_overlap()
 
@@ -314,7 +314,7 @@ class ExpManager:
 
     def _poll(self):
         while True:
-            time.sleep(5)
+            time.sleep(5)  # nosemgrep -- polling / retry interval
 
             has_finished = False
             for exp in self.exps:

@@ -502,7 +502,7 @@ class LLMTrain(BaseUI):
             if len(all_envs) > 0:
                 for k, v in all_envs.items():
                     env[k] = v
-            process = Popen(command, env=env, stdout=PIPE, stderr=STDOUT)
+            process = Popen(command, env=env, stdout=PIPE, stderr=STDOUT)  # nosemgrep -- argument list without a shell; arguments from local config
             with process.stdout:
                 for line in iter(process.stdout.readline, b''):
                     line = line.decode('utf-8')
@@ -533,7 +533,7 @@ class LLMTrain(BaseUI):
         if not other_kwargs['dry_run']:
             os.makedirs(sft_args.logging_dir, exist_ok=True)
             run_command_in_background_with_popen(command, all_envs, log_file)
-            time.sleep(1)  # to make sure the log file has been created.
+            time.sleep(1)  # nosemgrep -- waits until the log file has been created
             gr.Info(cls.locale('submit_alert', cls.lang)['value'])
         return run_command, sft_args.logging_dir, gr.update(open=True), Runtime.refresh_tasks(
             sft_args.output_dir, cls.group), gr.update(choices=cls.list_cache(sft_args.model))

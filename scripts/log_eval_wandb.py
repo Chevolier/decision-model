@@ -33,7 +33,7 @@ def main():
     report = json.load(open(a.report))
     run_name = f"{a.name}-eval"
     run = wandb.init(project=os.environ.get("WANDB_PROJECT", "decider"), entity=os.environ.get("WANDB_ENTITY"),
-                     name=run_name, id=hashlib.sha1(run_name.encode()).hexdigest()[:16], resume="allow",
+                     name=run_name, id=hashlib.sha1(run_name.encode(), usedforsecurity=False).hexdigest()[:16], resume="allow",
                      job_type="eval", config={"experiment": a.name})
     run.define_metric("checkpoint_step")
     run.define_metric("*", step_metric="checkpoint_step")

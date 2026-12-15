@@ -127,7 +127,7 @@ class ResTuning(SwiftAdapter):
                     args_main = _args_main
             return args_main
 
-        def _forward_restuning(self, origin_arg):
+        def _forward_restuning(self, origin_arg):  # nosemgrep -- called above in this function
             probe_results = []
             root_module_ins = self.root_module_ins_list[0]
             stem_module_ins_list = self.stem_module_ins_list

@@ -133,7 +133,7 @@ class RolloutRuntime(Runtime):
                     commands.append(['kill', '-9', f'{str(child.pid)}'])
             for cmd in commands:
                 try:
-                    result = subprocess.run(cmd, capture_output=True, text=True)
+                    result = subprocess.run(cmd, capture_output=True, text=True)  # nosemgrep -- argument list without a shell; arguments from local config
                     assert result.returncode == 0
                 except Exception as e:
                     raise e

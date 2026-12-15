@@ -42,7 +42,7 @@ SAMPLE = [
 
 def _md5(path):
     with open(path, 'rb') as f:
-        return hashlib.md5(f.read()).hexdigest()
+        return hashlib.md5(f.read(), usedforsecurity=False).hexdigest()
 
 
 def _iter_messages(row):

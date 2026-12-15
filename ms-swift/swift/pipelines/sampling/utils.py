@@ -16,7 +16,7 @@ def get_messages_md5(row: Dict[str, Any]):
     row = copy(row)
     row.pop('choices', None)
     serialized = json.dumps(row, sort_keys=True)
-    return hashlib.md5(serialized.encode('utf-8')).hexdigest()
+    return hashlib.md5(serialized.encode('utf-8'), usedforsecurity=False).hexdigest()
 
 
 def get_reward(model: Any,

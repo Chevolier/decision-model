@@ -190,7 +190,7 @@ class LLMExport(BaseUI):
         if sys.platform == 'win32':
             if cuda_param:
                 cuda_param = f'set {cuda_param} && '
-            if additional_param:
+            if additional_param:  # nosemgrep -- emptiness check on a string
                 additional_param = f'set {additional_param} && '
             run_command = f'{cuda_param}{additional_param}start /b swift export {params} > {log_file} 2>&1'
         else:

@@ -238,7 +238,7 @@ class OffloadHelper:
 
     def offload_disk(self, module: torch.nn.Module, adapter_name, module_key):
         key = adapter_name + ':' + module_key
-        md5 = hashlib.md5(key.encode('utf-8')).hexdigest()
+        md5 = hashlib.md5(key.encode('utf-8'), usedforsecurity=False).hexdigest()
         sub_folder = os.path.join(self.cache_dir, md5)
         os.makedirs(sub_folder, exist_ok=True)
         state_dict = module.state_dict()
@@ -248,7 +248,7 @@ class OffloadHelper:
 
     def load_disk(self, module: torch.nn.Module, adapter_name, module_key):
         key = adapter_name + ':' + module_key
-        md5 = hashlib.md5(key.encode('utf-8')).hexdigest()
+        md5 = hashlib.md5(key.encode('utf-8'), usedforsecurity=False).hexdigest()
         sub_folder = os.path.join(self.cache_dir, md5)
         state_dict = {}
         for key, value in self.index[md5].items():

@@ -87,8 +87,13 @@ def download_and_untar(fpath, furl, dst) -> str:
     target_dir_path = os.path.join(root_dir, target_dir_name)
 
     # untar the file
-    t = tarfile.open(fpath)
-    t.extractall(path=dst)
+    root = os.path.realpath(dst)
+    with tarfile.open(fpath) as t:
+        for m in t.getmembers():                         # no absolute paths, '..', links or device files
+            target = os.path.realpath(os.path.join(root, m.name))
+            if not (m.isfile() or m.isdir()) or os.path.commonpath([root, target]) != root:
+                raise ValueError(f'unsafe member in {fpath}: {m.name}')
+        t.extractall(path=dst)  # nosec B202 - members validated above
 
     return target_dir_path
 
@@ -294,7 +299,7 @@ class DistributedTestCase(unittest.TestCase):
         script_params = '--save_all_ranks=%s --save_file=%s' % (save_all_ranks, tmp_res_file)
         script_cmd = '%s %s %s' % (dist_start_cmd, tmp_run_file, script_params)
         print('script command: %s' % script_cmd)
-        res = subprocess.call(script_cmd, shell=True, env=tmp_env)
+        res = subprocess.call(script_cmd, shell=True, env=tmp_env)  # nosec B602  # nosemgrep -- developer-run script; the command is built from its own config
 
         script_res = []
         for res_file in tmp_res_files:

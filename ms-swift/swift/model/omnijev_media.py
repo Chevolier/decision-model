@@ -62,7 +62,7 @@ def compose_path(paths, cache_dir, max_side=448):
     if not all(isinstance(p, str) for p in paths):
         return compose(paths, max_side)
     stamps = [(str(p), os.stat(p).st_size, os.stat(p).st_mtime_ns) for p in paths]
-    key = hashlib.sha1((repr(stamps) + '|%d' % max_side).encode()).hexdigest()[:20]
+    key = hashlib.sha1((repr(stamps) + '|%d' % max_side).encode(), usedforsecurity=False).hexdigest()[:20]
     out = os.path.join(cache_dir, key + '.jpg')
     if os.path.exists(out):
         return out

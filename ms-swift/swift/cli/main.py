@@ -97,7 +97,7 @@ def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool =
     else:
         args = [python_cmd, '-m', 'torch.distributed.run', *torchrun_args, file_path, *argv]
     print(f"run sh: `{' '.join(args)}`", flush=True)
-    result = subprocess.run(args)
+    result = subprocess.run(args)  # nosemgrep -- argument list without a shell; arguments from local config
     if result.returncode != 0:
         sys.exit(result.returncode)
 

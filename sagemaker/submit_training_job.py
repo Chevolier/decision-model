@@ -68,7 +68,7 @@ def submit(a, region: str, instance_type: str, name: str, per_device: int) -> No
 
 
 def job_name(a, instance_type: str) -> str:
-    time.sleep(1)                         # names carry the second; two submissions of one type must differ
+    time.sleep(1)  # nosemgrep -- keeps two job names apart (names carry the second)
     return f"{a.job_name}-{instance_type.split('.')[1]}-{time.strftime('%Y%m%d-%H%M%S')}"
 
 
@@ -87,7 +87,7 @@ def wait(region: str, name: str) -> dict:
             last = (status, secondary, msg)
         if status in ("Completed", "Failed", "Stopped"):
             return d
-        time.sleep(30)
+        time.sleep(30)  # nosemgrep -- polling / retry interval
 
 
 def race(a, types) -> None:
@@ -126,7 +126,7 @@ def race(a, types) -> None:
         if not alive:
             print("every job ended without getting an instance", flush=True)
             sys.exit(1)
-        time.sleep(30)
+        time.sleep(30)  # nosemgrep -- polling / retry interval
 
 
 def main():

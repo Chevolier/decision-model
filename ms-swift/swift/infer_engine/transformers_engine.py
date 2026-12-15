@@ -168,7 +168,7 @@ class TransformersEngine(InferEngine):
 
     def _infer_worker(self):
         while True:
-            time.sleep(0.01)
+            time.sleep(0.01)  # nosemgrep -- polling / retry interval
             item = self._fetch_infer_requests()
             if item is not None:
                 kwargs, queue_list = item

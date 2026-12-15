@@ -212,7 +212,7 @@ class VllmServer(CheckpointEngineMixin):
                 use_shm=use_shm,
             )
 
-            async def _weight_stream():
+            async def _weight_stream():  # nosemgrep -- called below in this function
                 async for name, tensor in engine.receive_weights():
                     if use_shm and tensor.device.type != 'cpu':
                         tensor = tensor.cpu()

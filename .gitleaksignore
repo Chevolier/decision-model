@@ -1,0 +1,10 @@
+# Placeholder credentials in the vendored decider/ test data (since removed, commit 2e7553a):
+# AWS's documented example key AKIAIOSFODNN7EXAMPLE, AKIA1234567890 and sk-live-abc123 in sample shell commands.
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/decider/probes/applications.py:generic-api-key:51
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:2430
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:339
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:3964
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:4221
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:4305
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:aws-access-token:4404
+9dfcd43e08925c40da4149f92947d597eecd9946:decider/teacher_data/commands.jsonl:generic-api-key:706

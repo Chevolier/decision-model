@@ -29,7 +29,7 @@ def validate_cmd(cmd: str) -> None:
 
 
 async def run_and_get_log(*args, timeout=None):
-    process = await asyncio.create_subprocess_exec(*args, stdout=PIPE, stderr=STDOUT)
+    process = await asyncio.create_subprocess_exec(*args, stdout=PIPE, stderr=STDOUT)  # nosemgrep -- argument list without a shell; arguments from local config
     lines = []
     while True:
         try:
@@ -75,5 +75,5 @@ def run_command_in_background_with_popen(command, all_envs, log_file):
         daemon_kwargs['preexec_fn'] = os.setsid
 
     with open(log_file, 'w', encoding='utf-8') as f:
-        subprocess.Popen(
+        subprocess.Popen(  # nosemgrep -- argument list without a shell; arguments from local config
             command, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, bufsize=1, env=env)

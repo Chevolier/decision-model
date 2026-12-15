@@ -1706,7 +1706,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                     raise RuntimeError(f'Async rollout failed on rank {rank}: {message}')
             if all(ready for ready, _ in statuses):
                 return
-            time.sleep(0.01)
+            time.sleep(0.01)  # nosemgrep -- polling / retry interval
 
     def _sort_by_request_id(self, all_outputs: List[RolloutOutput]) -> List[RolloutOutput]:
         """Sort rollout outputs by request_id to group outputs together"""

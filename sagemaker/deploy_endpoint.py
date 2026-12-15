@@ -70,7 +70,7 @@ def wait_endpoint(sm, name: str) -> dict:
             last = d["EndpointStatus"]
         if d["EndpointStatus"] not in ("Creating", "Updating", "SystemUpdating", "RollingBack"):
             return d
-        time.sleep(30)
+        time.sleep(30)  # nosemgrep -- polling / retry interval
 
 
 def delete(sm, name: str) -> None:
@@ -79,7 +79,7 @@ def delete(sm, name: str) -> None:
         print(f"deleting endpoint {name}")
         while True:
             try:
-                sm.describe_endpoint(EndpointName=name); time.sleep(15)
+                sm.describe_endpoint(EndpointName=name); time.sleep(15)  # nosemgrep -- polling / retry interval
             except sm.exceptions.ClientError:
                 break
     except sm.exceptions.ClientError as e:
@@ -194,7 +194,7 @@ def main():
         if not exists:                                   # a failed create leaves a Failed endpoint behind
             sm.delete_endpoint(EndpointName=a.name)
             while any(e["EndpointName"] == a.name for e in sm.list_endpoints(NameContains=a.name)["Endpoints"]):
-                time.sleep(10)
+                time.sleep(10)  # nosemgrep -- polling / retry interval
     sys.exit(1)
 
 

@@ -20,7 +20,7 @@ class IndexedDatasetBuilder:
         self.idx_path = os.path.join(self.cache_dir, IndexedDataset.IDX_FNAME)
         if os.path.exists(self.bin_path):
             os.remove(self.bin_path)
-        self.bin_file = open(self.bin_path, 'ab')
+        self.bin_file = open(self.bin_path, 'ab')  # nosemgrep -- handle kept open for the object's lifetime
         self.length_list = []
         self.idx_list = [0]
         self.shard_offset = [0]
@@ -47,7 +47,7 @@ class IndexedDatasetBuilder:
                 self.n_shard += 1
                 if os.path.exists(self.bin_path):
                     os.remove(self.bin_path)
-                self.bin_file = open(self.bin_path, 'ab')
+                self.bin_file = open(self.bin_path, 'ab')  # nosemgrep -- handle kept open for the object's lifetime
 
     def add_items(self, items: List[Any]) -> None:
         if self._thread is None:
@@ -74,7 +74,7 @@ class BinReader:
 
     def __init__(self, bin_path: str):
         self.bin_path = bin_path
-        self.file = open(bin_path, 'rb')
+        self.file = open(bin_path, 'rb')  # nosemgrep -- handle kept open for the object's lifetime
         try:
             self.mm = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
         except ValueError:

@@ -292,7 +292,7 @@ def download_file(url: str) -> str:
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile(dir=cache_dir, prefix=f'.{file_name}.', suffix='.tmp', delete=False) as f:
-            temp_path = f.name
+            temp_path = f.name  # nosemgrep -- the name is used after the with block closed the file
             with requests.get(url, stream=True) as resp:
                 resp.raise_for_status()
                 total_size = int(resp.headers.get('content-length', 0))

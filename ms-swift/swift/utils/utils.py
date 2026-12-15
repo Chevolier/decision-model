@@ -259,7 +259,7 @@ def subprocess_run(command: List[str], env: Optional[Dict[str, str]] = None, std
     import shlex
     command_str = ' '.join(shlex.quote(a) for a in command)
     logger.info_if(f'Run the command: `{command_str}`', is_master())
-    resp = subprocess.run(command, env=env, stdout=stdout, stderr=stderr)
+    resp = subprocess.run(command, env=env, stdout=stdout, stderr=stderr)  # nosemgrep -- argument list without a shell; arguments from local config
     resp.check_returncode()
     return resp
 

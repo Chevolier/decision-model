@@ -34,6 +34,7 @@ import contextlib
 import itertools
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -186,7 +187,7 @@ def start_replicas(model: Path) -> list[str]:
         sys.exit(f"{gpu_count()} GPUs, GPUS_PER_REPLICA={GPUS_PER_REPLICA}")
     config = json.loads((model / "config.json").read_text())
     extra = ["--limit-mm-per-prompt", '{"image": 0, "audio": 0, "video": 0}'] if "vision_config" in config else []
-    extra += os.environ.get("VLLM_ARGS", "").split()
+    extra += shlex.split(os.environ.get("VLLM_ARGS", ""))
     urls = []
     for i in range(n):
         gpus = ",".join(str(g) for g in range(i * GPUS_PER_REPLICA, (i + 1) * GPUS_PER_REPLICA))
@@ -195,7 +196,7 @@ def start_replicas(model: Path) -> list[str]:
                "--max-logprobs", str(TOP_K), "--logprobs-mode", "raw_logprobs", "--enable-prefix-caching",
                "--gpu-memory-utilization", GPU_MEMORY_UTILIZATION, "--tensor-parallel-size", str(GPUS_PER_REPLICA),
                *extra]                                  # request logging is off by default in vLLM 0.32
-        S.procs.append(subprocess.Popen(cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": gpus}))
+        S.procs.append(subprocess.Popen(cmd, env={**os.environ, "CUDA_VISIBLE_DEVICES": gpus}))  # nosemgrep -- argument list without a shell; VLLM_ARGS is set by the deployer
         urls.append(f"http://127.0.0.1:{BASE_PORT + i}")
     log("%d vLLM replica(s) of %s, %d GPU(s) each", n, model, GPUS_PER_REPLICA)
     return urls

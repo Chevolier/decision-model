@@ -41,10 +41,10 @@ def do_sample(model: str, model_type: str, dataset: List[str], iter: int):
         print(f'Sampling caches of iter {iter}, part {device}.', flush=True)
         env = os.environ.copy()
         env['CUDA_VISIBLE_DEVICES'] = str(device)
-        handler = subprocess.Popen(
+        handler = subprocess.Popen(  # nosemgrep -- developer-run script; the command is built from its own config
             f'{sample_cmd}' + f' > logs/sample_iter_{iter}_proc_{device}_cache.log 2>&1',
             env=os.environ.copy(),
-            shell=True,
+            shell=True,  # nosec B602  # nosemgrep -- developer-run script; the command is built from its own config
             executable='/bin/bash')
         handlers.append(handler)
 
@@ -81,10 +81,10 @@ def do_sample(model: str, model_type: str, dataset: List[str], iter: int):
         print(f'Sampling iter {iter}, part {device}.', flush=True)
         env = os.environ.copy()
         env['CUDA_VISIBLE_DEVICES'] = str(device)
-        handler = subprocess.Popen(
+        handler = subprocess.Popen(  # nosemgrep -- developer-run script; the command is built from its own config
             f'{sample_cmd}' + f' > logs/sample_iter_{iter}_proc_{device}.log 2>&1',
             env=os.environ.copy(),
-            shell=True,
+            shell=True,  # nosec B602  # nosemgrep -- developer-run script; the command is built from its own config
             executable='/bin/bash')
         handlers.append(handler)
 
@@ -126,9 +126,9 @@ def do_train(model: str, model_type: str, datasets: List[str], iter, cmd='sft'):
                  f'--learning_rate 4e-6 ')
 
     print(f'Training iter {iter}.', flush=True)
-    handler = subprocess.Popen(
+    handler = subprocess.Popen(  # nosemgrep -- developer-run script; the command is built from its own config
         f'{train_cmd}' + f' > logs/train_iter_{iter}.log 2>&1',
-        shell=True,
+        shell=True,  # nosec B602  # nosemgrep -- developer-run script; the command is built from its own config
         env=os.environ.copy(),
         executable='/bin/bash')
     handler.wait()
@@ -160,8 +160,8 @@ def do_eval(model, model_type: str, iter):
         iter = 'origin'
     env = os.environ.copy()
     env['CUDA_VISIBLE_DEVICES'] = '0'
-    handler = subprocess.Popen(
-        f'{eval_cmd}' + f' > logs/eval_iter_{iter}.log 2>&1', shell=True, env=env, executable='/bin/bash')
+    handler = subprocess.Popen(  # nosemgrep -- developer-run script; the command is built from its own config
+        f'{eval_cmd}' + f' > logs/eval_iter_{iter}.log 2>&1', shell=True, env=env, executable='/bin/bash')  # nosec B602  # nosemgrep -- developer-run script; the command is built from its own config
     handler.wait()
 
     acc = None

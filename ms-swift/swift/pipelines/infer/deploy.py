@@ -69,7 +69,7 @@ class SwiftDeploy(SwiftInfer):
         if not self.args.api_key:
             return
 
-        @self.app.middleware('http')
+        @self.app.middleware('http')  # nosemgrep -- registered by its decorator
         async def _auth_middleware(request: Request, call_next):
             if request.url.path not in self._AUTH_EXEMPT_PATHS:
                 error_msg = self._check_api_key(request)
@@ -194,7 +194,7 @@ class SwiftDeploy(SwiftInfer):
                 suffix = {'image': '.jpg', 'audio': '.wav', 'video': '.mp4'}[media_type]
             with tempfile.NamedTemporaryFile(dir=temp_dir, suffix=suffix, delete=False) as f:
                 f.write(media_bytes)
-                return f.name
+                return f.name  # nosemgrep -- the name is used after the with block closed the file
 
         scheme = urlsplit(stripped).scheme.lower()
         if scheme == 'data':
@@ -410,7 +410,7 @@ def run_deploy(args: DeployArguments, return_url: bool = False):
     process.start()
     try:
         while not is_accessible(deploy_args.port):
-            time.sleep(1)
+            time.sleep(1)  # nosemgrep -- polling / retry interval
         yield f'http://127.0.0.1:{deploy_args.port}/v1' if return_url else deploy_args.port
     finally:
         process.terminate()

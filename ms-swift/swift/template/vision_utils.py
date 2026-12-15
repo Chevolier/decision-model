@@ -439,7 +439,7 @@ def _resolve_video_local_path(path: Union[str, bytes]) -> tuple:
         temp_path = None
         try:
             with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as f:
-                temp_path = f.name
+                temp_path = f.name  # nosemgrep -- the name is used after the with block closed the file
                 f.write(video_bytes)
             return temp_path, True
         except Exception:

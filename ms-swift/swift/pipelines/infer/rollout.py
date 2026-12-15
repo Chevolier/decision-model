@@ -1142,7 +1142,7 @@ def run_rollout(args: RolloutArguments, return_url: bool = False):
     process.start()
     try:
         while not is_accessible(deploy_args.port):
-            time.sleep(1)
+            time.sleep(1)  # nosemgrep -- polling / retry interval
         yield f'http://127.0.0.1:{deploy_args.port}/v1' if return_url else deploy_args.port
     finally:
         process.terminate()
