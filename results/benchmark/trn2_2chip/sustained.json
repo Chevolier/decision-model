@@ -1,0 +1,87 @@
+{
+  "config": {
+    "model": "$N/models/gemma-4-31B-it",
+    "data": "data/OpenDecisions/opendecisions.jsonl",
+    "out": "outputs/2chip_sustained",
+    "url": "http://localhost:8000",
+    "top_k": 64,
+    "concurrency": "1,8,16,32",
+    "duration": 300.0,
+    "warmup": 20.0,
+    "seed": 0
+  },
+  "levels": [
+    {
+      "concurrency": 1,
+      "duration_s": 300.0,
+      "questions": 3453,
+      "questions_per_s": 11.51,
+      "prompt_tokens_per_s": 4894.803333333333,
+      "latency_mean_s": 0.08685384608573588,
+      "latency_p50_s": 0.0827425659954315,
+      "latency_p90_s": 0.1357815464012674,
+      "latency_p99_s": 0.16756156199931865,
+      "questions_per_s_by_minute": [
+        11.616666666666667,
+        11.45,
+        11.4,
+        11.583333333333334,
+        11.5
+      ]
+    },
+    {
+      "concurrency": 8,
+      "duration_s": 300.0,
+      "questions": 4819,
+      "questions_per_s": 16.063333333333333,
+      "prompt_tokens_per_s": 6836.32,
+      "latency_mean_s": 0.49703083315683905,
+      "latency_p50_s": 0.4691583579988219,
+      "latency_p90_s": 0.6858940411970252,
+      "latency_p99_s": 0.8221526903381163,
+      "questions_per_s_by_minute": [
+        17.416666666666668,
+        17.066666666666666,
+        15.583333333333334,
+        15.183333333333334,
+        15.066666666666666
+      ]
+    },
+    {
+      "concurrency": 16,
+      "duration_s": 300.0,
+      "questions": 4670,
+      "questions_per_s": 15.566666666666666,
+      "prompt_tokens_per_s": 6636.04,
+      "latency_mean_s": 1.0251651741218533,
+      "latency_p50_s": 1.0410759605001658,
+      "latency_p90_s": 1.2917825515018193,
+      "latency_p99_s": 1.5032813918496697,
+      "questions_per_s_by_minute": [
+        15.6,
+        15.516666666666667,
+        15.65,
+        15.683333333333334,
+        15.383333333333333
+      ]
+    },
+    {
+      "concurrency": 32,
+      "duration_s": 300.0,
+      "questions": 4630,
+      "questions_per_s": 15.433333333333334,
+      "prompt_tokens_per_s": 6577.36,
+      "latency_mean_s": 2.059737688682742,
+      "latency_p50_s": 2.0558185650006635,
+      "latency_p90_s": 2.3768896864989077,
+      "latency_p99_s": 2.6612676036432097,
+      "questions_per_s_by_minute": [
+        15.35,
+        15.216666666666667,
+        15.766666666666667,
+        15.533333333333333,
+        15.3
+      ]
+    }
+  ]
+}

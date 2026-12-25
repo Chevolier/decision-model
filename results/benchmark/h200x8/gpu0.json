@@ -1,0 +1,38 @@
+{
+  "config": {
+    "model": "$N/models/gemma4-31b-decision",
+    "data": "data/OpenDecisions/opendecisions.jsonl",
+    "out": "outputs/h200x8_vllm/gpu0",
+    "url": "http://localhost:8000",
+    "top_k": 64,
+    "lengths": "128",
+    "reps": 1,
+    "concurrency": "8",
+    "items": 1000,
+    "seed": 1
+  },
+  "length_sweep": [
+    {
+      "prompt_tokens": 128,
+      "reps": 1,
+      "latency_p50_s": 0.02687809000008201,
+      "latency_min_s": 0.02687809000008201,
+      "latency_max_s": 0.02687809000008201,
+      "prefill_tokens_per_s": 4762.243150447425
+    }
+  ],
+  "concurrency_sweep": [
+    {
+      "concurrency": 8,
+      "questions": 1000,
+      "wall_s": 38.760542749000024,
+      "questions_per_s": 25.799432337045868,
+      "prompt_tokens_per_s": 10909.625356340228,
+      "mean_prompt_tokens": 422.863,
+      "latency_p50_s": 0.30369521000000077,
+      "latency_p90_s": 0.40519820999998046,
+      "latency_p99_s": 0.4827047840501018,
+      "items_with_missing_letters": 0
+    }
+  ]
+}

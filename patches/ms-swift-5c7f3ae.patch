@@ -1,0 +1,819 @@
+diff --git a/docs/source_en/BestPractices/Decision.md b/docs/source_en/BestPractices/Decision.md
+index ced7d65..5c0887f 100644
+--- a/docs/source_en/BestPractices/Decision.md
++++ b/docs/source_en/BestPractices/Decision.md
+@@ -386,12 +386,12 @@ Key parameters:
+ 
+ The `generic_decision` model type lets you convert **any text CausalLM** into a JEV-style decision model. Unlike the three model-specific paths, this builds a randomly-initialized `JevVerbalizerHead` from the tokenizer — no factory weights required:
+ 
+-> **How `JevVerbalizerHead` works**: This is a lightweight verbalizer scoring head that introduces no additional neural network layers — it directly reuses the base CausalLM's `lm_logits`. At the last token position of each question's prompt, it applies `log_softmax` to `lm_logits`, then gathers the log-probabilities of the verbalizer tokens corresponding to the question's `kind`. The three kinds map to **24 fixed verbalizer tokens**:
+-> - `noul` (2): `false`, `true`
+-> - `score` (6): `0`, `1`, `2`, `3`, `4`, `5`
+-> - `choice` (16): `A` … `P`
++> **How `JevVerbalizerHead` works**: This is a lightweight verbalizer scoring head that introduces no additional neural network layers — it directly reuses the base CausalLM's `lm_logits`. At the last token position of each question's prompt, it applies `log_softmax` to `lm_logits`, then gathers the log-probabilities of the **option letters**. `GenericDecisionTemplate` writes a letter before every option of every kind (`A) ...`, `B) ...`), so all three kinds use a letter readout over at most **26 options (A–Z)**:
++> - `noul` (2): `A`, `B` (the question's two options, false first)
++> - `score` (≤ 26): `A` … `Z` (levels in order, lowest first)
++> - `choice` (≤ 26): `A` … `Z`
+ >
+-> Each verbalizer token has a trainable fp32 bias scalar (24 in total), plus 3 per-kind temperature parameters. The forward pass computes `z = (log_prob + bias) / temperature`, followed by a softmax over the question's own option set. The `from_tokenizer` construction path resolves these 24 token IDs from the tokenizer, zero-initializes the bias, and unit-initializes the temperatures, so the head can be jointly trained with a LoRA adapter starting from a random state.
++> Each kind has its own block of trainable fp32 bias scalars (2 + 26 + 26 = 54), plus 3 per-kind temperature parameters. The forward pass computes `z = (log_prob + bias) / temperature`, followed by a softmax over the question's own option set. The `from_tokenizer` construction path resolves the letter token IDs from the tokenizer, zero-initializes the bias, and unit-initializes the temperatures, so the head can be jointly trained with a LoRA adapter starting from a random state. Because noul and score options are read through their letters, their option texts are used as given (the canonical `false/true` and `0..5` are only the defaults when a record has none).
+ 
+ ```bash
+ USE_HF=0 \
+diff --git a/swift/callbacks/temperature_calibration.py b/swift/callbacks/temperature_calibration.py
+index 16bd1f6..167bb1f 100644
+--- a/swift/callbacks/temperature_calibration.py
++++ b/swift/callbacks/temperature_calibration.py
+@@ -48,6 +48,28 @@ def _brier_score(probs: torch.Tensor, target: torch.Tensor, mask: torch.Tensor)
+     return float(per_question.mean())
+ 
+ 
++def _rps_score(probs: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
++    """Mean normalised ranked probability score over ordered options (score questions); lower is better.
++
++    nRPS = sum over the first K - 1 levels of (CDF(probs) - CDF(target))^2, divided by K - 1. Padded slots carry
++    no mass in either distribution, so they leave the cumulative sums unchanged.
++    """
++    probs, target = probs * mask, target * mask
++    gap2 = (probs.cumsum(dim=-1) - target.cumsum(dim=-1)).pow(2) * mask
++    n_real = mask.sum(dim=-1)
++    last = F.one_hot((n_real - 1).clamp(min=0), num_classes=mask.shape[-1]).bool()   # the K-th level adds 0
++    gap2 = gap2.masked_fill(last, 0.0)
++    return float((gap2.sum(dim=-1) / (n_real - 1).clamp(min=1).to(gap2.dtype)).mean())
++
++
++def _expected_level_error(probs: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
++    """Mean |E[level] - gold| / (K - 1) over score questions (OpenDecisions' score competence error)."""
++    levels = torch.arange(probs.shape[-1], dtype=probs.dtype)
++    expected = (probs * mask * levels).sum(dim=-1)
++    gold = target.argmax(dim=-1).to(probs.dtype)
++    return float(((expected - gold).abs() / (mask.sum(dim=-1) - 1).clamp(min=1).to(probs.dtype)).mean())
++
++
+ def _nll_score(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor, temperature: float) -> float:
+     """Mean NLL (cross-entropy) of ``softmax(logits / temperature)`` vs target, masked."""
+     scaled = logits.float() / max(temperature, 1e-8)
+@@ -106,6 +128,13 @@ class TemperatureCalibrationCallback(TrainerCallback):
+             logger.warning(f'temperature_calibration: unknown SWIFT_CALIBRATION_LOSS='
+                            f'{self.loss_name!r}, falling back to "brier".')
+             self.loss_name = 'brier'
++        # The score kind's relative temperature has its own objective. Default `rps`: the ordinal ranked probability
++        # score, which a Brier fit ignores (it softened score distributions and cost OpenDecisions score competence).
++        self.score_loss_name = os.environ.get('SWIFT_CALIBRATION_SCORE_LOSS', 'rps').lower().strip()
++        if self.score_loss_name not in ('brier', 'nll', 'rps'):
++            logger.warning(f'temperature_calibration: unknown SWIFT_CALIBRATION_SCORE_LOSS='
++                           f'{self.score_loss_name!r}, falling back to {self.loss_name!r}.')
++            self.score_loss_name = self.loss_name
+         self.min_items = int(os.environ.get('SWIFT_CALIBRATION_MIN_ITEMS', MIN_CALIBRATION_ITEMS))
+         self._base_metrics: Optional[Dict[str, float]] = None
+         self._base_items = 0
+@@ -215,7 +244,7 @@ class TemperatureCalibrationCallback(TrainerCallback):
+                             f'{len(kind_items)} questions (< {self.min_items}); keeping '
+                             f'relative T=1.0.')
+                 continue
+-            rel_t = self._fit_relative_temperature(kind_items, head_t)
++            rel_t = self._fit_relative_temperature(kind_items, head_t, self._kind_loss(kind))
+             relative_ts[kind] = rel_t
+             fitted_kinds.append(kind)
+ 
+@@ -266,13 +295,15 @@ class TemperatureCalibrationCallback(TrainerCallback):
+                 d = by_kind_report[kind]
+                 parts.append(f'{KIND_NAMES[kind]}: T={d["temperature"]:.3f} '
+                              f'(Brier {d["brier_before"]:.4f} -> {d["brier_after"]:.4f}, n={d["count"]})')
+-        logger.info(f'temperature_calibration done (loss={self.loss_name}, '
++        logger.info(f'temperature_calibration done (loss={self.loss_name}, score loss={self.score_loss_name}, '
+                     f'head_T={head_t:.3f}): {"; ".join(parts)}')
+         logger.info(f'temperature_calibration CV (out-of-fold): '
+                     f'accuracy={cv_metrics["accuracy"]:.4f}, '
+                     f'ece={cv_metrics["ece"]:.4f}, '
+                     f'brier={cv_metrics["brier"]:.4f}, '
+-                    f'nll={cv_metrics["nll"]:.4f}')
++                    f'nll={cv_metrics["nll"]:.4f}' +
++                    (f', score nrps={cv_metrics["score_nrps"]:.4f}, score E-nMAE={cv_metrics["score_ev_nmae"]:.4f}'
++                     if 'score_nrps' in cv_metrics else ''))
+         if self._base_metrics is not None:
+             base = self._base_metrics
+             logger.info(f'temperature_calibration: base (pre-training, n={self._base_items}) '
+@@ -461,14 +492,18 @@ class TemperatureCalibrationCallback(TrainerCallback):
+         logits, target, mask = self._stack_items(items)
+         return self._fit_one_temperature(logits, target, mask)
+ 
+-    def _fit_relative_temperature(self, items: List[Dict], head_t: float) -> float:
++    def _fit_relative_temperature(self, items: List[Dict], head_t: float, loss_name: Optional[str] = None) -> float:
+         """Stage 2: fit per-kind relative T on logits already scaled by head_t."""
+         logits, target, mask = self._stack_items(items)
+         # Scale by head_t first, then fit a relative T on top.
+         logits_scaled = logits / max(head_t, 1e-8)
+-        rel_t = self._fit_one_temperature(logits_scaled, target, mask)
++        rel_t = self._fit_one_temperature(logits_scaled, target, mask, loss_name)
+         return rel_t
+ 
++    def _kind_loss(self, kind: int) -> str:
++        from swift.model.decision_head import QUESTION_TYPES
++        return self.score_loss_name if kind == QUESTION_TYPES['score'] else self.loss_name
++
+     @staticmethod
+     def _stack_items(items: List[Dict]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+         """Stack a list of item dicts into padded [N, M] tensors."""
+@@ -491,24 +526,32 @@ class TemperatureCalibrationCallback(TrainerCallback):
+             padded_mask.append(mask)
+         return (torch.stack(padded_logits), torch.stack(padded_target), torch.stack(padded_mask))
+ 
+-    def _fit_one_temperature(self, logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
++    def _fit_one_temperature(self,
++                             logits: torch.Tensor,
++                             target: torch.Tensor,
++                             mask: torch.Tensor,
++                             loss_name: Optional[str] = None) -> float:
+         """Fit a single scalar T on the given (logits, target, mask).
+ 
+-        Dispatches to Brier (grid search + golden section) or NLL (LBFGS) based on
+-        ``self.loss_name``.
++        Dispatches to Brier or RPS (grid search + golden section) or NLL (LBFGS) based on
++        ``loss_name`` (default ``self.loss_name``).
+         """
+         if logits.shape[0] == 0:
+             return 1.0
+-        if self.loss_name == 'nll':
++        loss_name = loss_name or self.loss_name
++        if loss_name == 'nll':
+             return self._fit_temperature_nll(logits, target, mask)
++        if loss_name == 'rps':
++            return self._fit_temperature_brier(logits, target, mask, score_fn=_rps_score)
+         return self._fit_temperature_brier(logits, target, mask)
+ 
+     @staticmethod
+-    def _fit_temperature_brier(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
+-        """Find T that minimises Brier score of ``softmax(logits / T)`` vs target"""
++    def _fit_temperature_brier(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor, score_fn=None) -> float:
++        """Find T that minimises ``score_fn`` (default the Brier score) of ``softmax(logits / T)`` vs target"""
++        score_fn = score_fn or _brier_score
+ 
+         def brier_at(T: float) -> float:
+-            return _brier_score(_masked_softmax(logits / T, mask), target, mask)
++            return score_fn(_masked_softmax(logits / T, mask), target, mask)
+ 
+         # Coarse grid.
+         lo, hi = _GRID_LO, _GRID_HI
+@@ -589,14 +632,17 @@ class TemperatureCalibrationCallback(TrainerCallback):
+             for kind in range(n_kinds):
+                 kind_train = [it for it in train_items if it['kind'] == kind]
+                 if len(kind_train) >= self.min_items:
+-                    fold_relative[fold][kind] = self._fit_relative_temperature(kind_train, fh)
++                    fold_relative[fold][kind] = self._fit_relative_temperature(kind_train, fh, self._kind_loss(kind))
+                 else:
+                     fold_relative[fold][kind] = 1.0
+ 
++        from swift.model.decision_head import QUESTION_TYPES
+         confidences: List[float] = []
+         correct: List[bool] = []
+         briers: List[float] = []
+         nlls: List[float] = []
++        score_nrps: List[float] = []
++        score_ev: List[float] = []
+         for it in all_items:
+             fold = half[it['record_id']]
+             eval_fold = 1 - fold
+@@ -612,13 +658,21 @@ class TemperatureCalibrationCallback(TrainerCallback):
+             correct.append(pred == gold)
+             briers.append(_brier_score(probs.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0)))
+             nlls.append(_nll_score(logit.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0), t))
++            if it['kind'] == QUESTION_TYPES['score']:
++                row = (probs.unsqueeze(0), target.unsqueeze(0), mask.unsqueeze(0))
++                score_nrps.append(_rps_score(*row))
++                score_ev.append(_expected_level_error(*row))
+ 
+-        return {
++        metrics = {
+             'accuracy': float(np.mean(correct)) if correct else 0.0,
+             'ece': _ece_score(confidences, correct),
+             'brier': float(np.mean(briers)) if briers else 0.0,
+             'nll': float(np.mean(nlls)) if nlls else 0.0,
+         }
++        if score_nrps:
++            metrics['score_nrps'] = float(np.mean(score_nrps))
++            metrics['score_ev_nmae'] = float(np.mean(score_ev))
++        return metrics
+ 
+     def _in_sample_metrics(self, all_items: List[Dict], head_t: float, relative_ts: Dict[int,
+                                                                                          float]) -> Dict[str, float]:
+diff --git a/swift/dataset/preprocessor/decision.py b/swift/dataset/preprocessor/decision.py
+index b1c924d..51037f9 100644
+--- a/swift/dataset/preprocessor/decision.py
++++ b/swift/dataset/preprocessor/decision.py
+@@ -767,9 +767,11 @@ class OmniJevPreprocessor(ScoringPreprocessor):
+ class GenericDecisionPreprocessor(JevPreprocessor):
+     """Generic decision preprocessor: same layout as ``JevPreprocessor``, for any CausalLM.
+ 
+-    Reuses ``JevPreprocessor``'s fan-out (one row per question), canonical option enforcement for
+-    noul/score (the verbalizer head always reads the fixed tokens), and permissive field lookup.
+-    The only difference is the template that consumes the output (``GenericDecisionTemplate`` vs
+-    ``JevTemplate``), which renders the same bare prompt layout for any text CausalLM.
++    Reuses ``JevPreprocessor``'s fan-out (one row per question) and permissive field lookup. The
++    generic head reads option letters for every kind (``GenericDecisionTemplate`` letters all
++    options), so noul/score keep the record's own option texts; the canonical ``false/true`` and
++    ``0..5`` are only the defaults when a record has none.
+     """
+-    pass
++
++    def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
++        return ScoringPreprocessor._resolve_options(self, question)
+diff --git a/swift/model/decision_head.py b/swift/model/decision_head.py
+index 27e0508..3e82167 100644
+--- a/swift/model/decision_head.py
++++ b/swift/model/decision_head.py
+@@ -104,6 +104,13 @@ def maybe_load_trained_scoring_head(model: nn.Module, adapter_dir: Optional[str]
+     head = get_scoring_head(model)
+     if head is None:
+         return False
++    meta_file = os.path.join(adapter_dir, ScoringHead.HEAD_META_NAME)
++    if os.path.exists(meta_file) and isinstance(head, (JevVerbalizerHead, _HiddenReadoutHead)):
++        with open(meta_file, 'r', encoding='utf-8') as f:
++            saved = json.load(f).get('head_type', 'letter')
++        if saved != (head.head_type or 'letter'):
++            raise ValueError(f'{adapter_dir} holds a {saved!r} decision head, but this model built a '
++                             f'{head.head_type or "letter"!r} one: set {DECISION_HEAD_ENV}={saved}.')
+     loaded = head.load_pretrained(adapter_dir)
+     if loaded:
+         from swift.utils import get_logger
+@@ -147,7 +154,14 @@ class ScoringHead(nn.Module):
+     # Set by subclasses that read lm_head logits (JEV verbalizer columns). When False the loader
+     # skips passing lm_logits, so a Clef/OmniJev forward never pays for the full-seq vocab projection.
+     needs_lm_logits: bool = False
++    # Set by subclasses that read lm_logits only at the last prompt token (JEV). The loader then asks the base
++    # model for those positions only (`logits_to_keep`) and passes `[total_q, vocab]` logits with
++    # `meta['lm_logits_at_readout'] = True`, instead of `[batch, seq_len, vocab]` logits plus every layer's states.
++    reads_last_token: bool = False
++    # Set by subclasses that read the final hidden states at a few positions (`_HiddenReadoutHead`).
++    reads_hidden_positions: bool = False
+     keep_fp32: bool = False
++    head_type: str = ''
+ 
+     def set_output_embeddings(self, output_embeddings: nn.Module) -> None:
+         self._output_embeddings = output_embeddings
+@@ -320,7 +334,9 @@ class ScoringHead(nn.Module):
+ class JevVerbalizerHead(ScoringHead):
+ 
+     needs_lm_logits = True
++    reads_last_token = True
+     keep_fp32 = True
++    head_type = 'letter'
+ 
+     DEFAULT_RANGES = {'noul': (0, 2), 'choice': (8, 24), 'score': (2, 8)}
+     DEFAULT_TEMPERATURES = {'noul': 1.0, 'choice': 1.0, 'score': 1.0}
+@@ -367,8 +383,11 @@ class JevVerbalizerHead(ScoringHead):
+                 kinds=torch.zeros((0, ), dtype=torch.long, device=device),
+                 counts=counts_t)
+ 
+-        rows, cols = self._readout_positions(record_index, meta, lm_logits.shape[1], device)
+-        read_logits = lm_logits[rows, cols, :].float()  # [total_q, vocab]
++        if meta.get('lm_logits_at_readout'):
++            read_logits = lm_logits.float()  # already [total_q, vocab], computed at the readout positions only
++        else:
++            rows, cols = self._readout_positions(record_index, meta, lm_logits.shape[1], device)
++            read_logits = lm_logits[rows, cols, :].float()  # [total_q, vocab]
+         log_probs = torch.log_softmax(read_logits, dim=-1)  # log P(token), matching vLLM's logprob
+ 
+         verbalizer_ids = self.verbalizer_ids.to(device)
+@@ -414,8 +433,17 @@ class JevVerbalizerHead(ScoringHead):
+         cols_t = torch.as_tensor(cols, dtype=torch.long, device=device)
+         return rows, cols_t
+ 
++    def without_bias(self) -> 'JevVerbalizerHead':
++        """The ablation `letter_nobias`: the letter biases become a zero buffer, never trained."""
++        zeros = torch.zeros_like(self.bias.data)
++        del self.bias
++        self.register_buffer('bias', zeros)
++        self.head_type = 'letter_nobias'
++        return self
++
+     def extra_state_for_save(self) -> Dict[str, Any]:
+         return {
++            **({'head_type': self.head_type} if self.head_type != 'letter' else {}),
+             'bias': self.bias.detach().float().tolist(),
+             'verbalizer_ids': self.verbalizer_ids.tolist(),
+             'ranges': {
+@@ -489,7 +517,7 @@ class JevVerbalizerHead(ScoringHead):
+         return unk
+ 
+     @classmethod
+-    def from_tokenizer(cls, tokenizer, config=None) -> 'JevVerbalizerHead':
++    def from_tokenizer(cls, tokenizer, config=None, n_letters: int = 26) -> 'JevVerbalizerHead':
+         """Random-init path for training a decision model from scratch on any CausalLM.
+ 
+         Args:
+@@ -499,20 +527,193 @@ class JevVerbalizerHead(ScoringHead):
+         Returns:
+             A `JevVerbalizerHead` with zero-initialized bias and unit temperatures, ready for
+             joint training with a LoRA adapter on the base CausalLM.
++
++        Letter readout: every kind reads the option letters that `GenericDecisionTemplate` writes
++        before each option (A, B, ...), up to 26 options (A..Z). Each kind keeps its own bias block:
++        noul A..B, score A..Z, choice A..Z. With n_letters=16 (`letter16`, Jeff's slot count) score and choice read
++        A..P only; wider questions are answered in groups (scripts/predict_decision_sets.py).
+         """
+-        noul_words = ['false', 'true']
+-        score_words = ['0', '1', '2', '3', '4', '5']
+-        choice_words = list(string.ascii_uppercase[:16])  # A..P
++        letters = list(string.ascii_uppercase)[:n_letters]  # A..Z, or A..P
++        noul_words, score_words, choice_words = letters[:2], letters, letters
+ 
+         verbalizer_ids = [
+             cls._resolve_verbalizer_token_id(tokenizer, w) for w in noul_words + score_words + choice_words
+         ]
+         bias = [0.0] * len(verbalizer_ids)
+-        ranges = dict(cls.DEFAULT_RANGES)
++        n_noul, n_score = len(noul_words), len(score_words)
++        ranges = {
++            'noul': (0, n_noul),
++            'score': (n_noul, n_noul + n_score),
++            'choice': (n_noul + n_score, len(verbalizer_ids)),
++        }
+         temperatures = dict(cls.DEFAULT_TEMPERATURES)
+         return cls(bias, verbalizer_ids, ranges, temperatures, head_temperature=1.0)
+ 
+ 
++# `generic_decision` head architectures, chosen with SWIFT_DECISION_HEAD (default `letter`; `letter_nobias`: the letter
++# head with its letter biases fixed at zero; `letter16`: the letter head with 16 slots, A-P, as Jeff's) for training and
++# inference alike; the trained head records its own in scoring_head.json (`head_type`), and loading it under another fails.
++DECISION_HEAD_ENV = 'SWIFT_DECISION_HEAD'
++
++
++def decision_head_type() -> str:
++    head_type = os.environ.get(DECISION_HEAD_ENV, 'letter').strip().lower() or 'letter'
++    if head_type not in ('letter', 'letter_nobias', 'letter16', 'jeff', 'pointer'):
++        raise ValueError(f'{DECISION_HEAD_ENV} must be letter, letter_nobias, letter16, jeff or pointer, got {head_type!r}.')
++    return head_type
++
++
++class _HiddenReadoutHead(ScoringHead):
++    """Base of the heads that read the final hidden states (the input of lm_head) at a few positions.
++
++    The loader (`ScoringModelLoader._positions_forward`) runs the base model with `logits_to_keep` set to those
++    positions, captures lm_head's input there, and calls `forward(None, None, meta)` with
++    `meta['readout_hidden']` [total_q, d] and `meta['readout_logits']` [total_q, vocab] at each question's last prompt
++    token, plus `meta['option_hidden']` (one [n_options, d] tensor per question) when `reads_option_positions`.
++    Temperatures are those of `JevVerbalizerHead`: z / (head_temperature * temperatures[kind]).
++    """
++
++    reads_hidden_positions = True
++    reads_option_positions = False
++    keep_fp32 = True
++    head_type = ''
++
++    def __init__(self):
++        super().__init__()
++        self.register_buffer('head_temperature', torch.as_tensor(1.0, dtype=torch.float32), persistent=False)
++        self.register_buffer('temperatures', torch.ones(len(KIND_NAMES), dtype=torch.float32), persistent=False)
++
++    def _option_logits(self, meta: Dict[str, Any]) -> List[torch.Tensor]:
++        raise NotImplementedError
++
++    def forward(self, hidden_states, lm_logits, meta: Dict[str, Any]) -> ScoringOutput:
++        kinds = [int(k) for k in meta['kinds']]
++        n_options = [int(n) for n in meta['n_options']]
++        counts = meta.get('counts')
++        counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long) if counts else None
++        device = meta['readout_hidden'].device
++        max_opt = int(meta.get('max_opt') or max(n_options, default=0))
++        if not n_options:
++            return ScoringOutput(
++                logits=torch.zeros((0, max_opt), device=device),
++                option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
++                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
++                counts=counts_t)
++        temps = self.temperatures.to(device) * self.head_temperature.to(device)
++        per_question = [z / temps[k] for z, k in zip(self._option_logits(meta), kinds)]
++        logits, option_mask = pad_option_logits(per_question, width=max_opt)
++        return ScoringOutput(
++            logits=logits,
++            option_mask=option_mask,
++            kinds=torch.as_tensor(kinds, dtype=torch.long, device=device),
++            counts=counts_t)
++
++    def extra_state_for_save(self) -> Dict[str, Any]:
++        return {
++            'head_type': self.head_type,
++            'head_temperature': float(self.head_temperature),
++            'temperatures': {KIND_NAMES[k]: float(self.temperatures[k])
++                             for k in range(len(KIND_NAMES))},
++        }
++
++    def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
++        JevVerbalizerHead._apply_calibration_meta(self, meta)
++
++
++class JeffResidualHead(_HiddenReadoutHead):
++    """Jeff's decision head (github.com/j-geuter/jeff-serve, src/jeff/head.py): the model's own letter readout plus a
++    learned linear correction of the standardized hidden state, one slot per letter shared by every question type:
++
++        z = W0 h + A (h - mu) / sigma + b
++
++    h is the final hidden state at the last prompt token and W0 h are the letter logits there (after the LM's own
++    final-logit soft-capping, as Jeff's c * tanh(W0 h / c)). A and b start at zero, so training starts exactly at the
++    letter readout. mu and sigma are computed once, on the first `stats_batches` training forwards of every rank
++    (all-reduced); the correction is off until then. Jeff has 16 slots (A-P); this has 26 (A-Z), like the letter head.
++    """
++
++    head_type = 'jeff'
++
++    def __init__(self, hidden_size: int, letter_ids: Sequence[int], stats_batches: int = 6):
++        super().__init__()
++        self.register_buffer('letter_ids', torch.as_tensor(list(letter_ids), dtype=torch.long), persistent=False)
++        self.delta = nn.Linear(hidden_size, len(letter_ids), bias=True)
++        nn.init.zeros_(self.delta.weight)
++        nn.init.zeros_(self.delta.bias)
++        self.register_buffer('mu', torch.zeros(hidden_size))
++        self.register_buffer('sigma', torch.ones(hidden_size))
++        self.register_buffer('stats_seen', torch.zeros((), dtype=torch.long))  # training forwards in the statistics
++        self.stats_batches = stats_batches
++        self._sums = None
++
++    def _update_stats(self, h: torch.Tensor) -> None:
++        h = h.detach().double()
++        sums = torch.cat([h.new_tensor([h.shape[0]]), h.sum(0), (h * h).sum(0)])
++        if torch.distributed.is_available() and torch.distributed.is_initialized():
++            torch.distributed.all_reduce(sums)
++        self._sums = sums if self._sums is None else self._sums + sums
++        self.stats_seen += 1
++        if int(self.stats_seen) >= self.stats_batches:
++            n, d = self._sums[0], self.mu.numel()
++            mean = self._sums[1:1 + d] / n
++            var = (self._sums[1 + d:] / n - mean * mean).clamp_min(0)
++            self.mu.copy_(mean.float())
++            self.sigma.copy_(var.sqrt().float().clamp_min(1e-4))
++            self._sums = None
++
++    def _option_logits(self, meta: Dict[str, Any]) -> List[torch.Tensor]:
++        h = meta['readout_hidden'].float()
++        letters = meta['readout_logits'].float()[:, self.letter_ids.to(h.device)]  # [total_q, slots]
++        ready = int(self.stats_seen) >= self.stats_batches
++        if self.training and not ready:
++            self._update_stats(h)
++        z = letters + self.delta((h - self.mu) / self.sigma) if ready else letters
++        return [z[i, :int(n)] for i, n in enumerate(meta['n_options'])]
++
++    @classmethod
++    def from_tokenizer(cls, tokenizer, config=None) -> 'JeffResidualHead':
++        letter_ids = [JevVerbalizerHead._resolve_verbalizer_token_id(tokenizer, w) for w in string.ascii_uppercase]
++        return cls(_text_hidden_size(config), letter_ids)
++
++
++class PointerOptionHead(_HiddenReadoutHead):
++    """strands-decider's pointer head (src/strands_decider/modeling.py, `PointerHead`): option k's logit is a scaled
++    dot product between a query from the last prompt token and a key from the last token of option k's text, after a
++    shared LayerNorm. No LM-head letter prior and no per-slot parameter; randomly initialised, trained in fp32 (with
++    its own learning rate, SWIFT_HEAD_LR, 1e-3 in strands-decider).
++    """
++
++    head_type = 'pointer'
++    reads_option_positions = True
++
++    def __init__(self, hidden_size: int, dim: int = 256, dropout: float = 0.05):
++        super().__init__()
++        self.norm = nn.LayerNorm(hidden_size)
++        self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()
++        self.q = nn.Linear(hidden_size, dim)
++        self.k = nn.Linear(hidden_size, dim)
++        self.scale = dim**-0.5
++
++    def _option_logits(self, meta: Dict[str, Any]) -> List[torch.Tensor]:
++        q = self.q(self.dropout(self.norm(meta['readout_hidden'].float())))  # [total_q, dim]
++        out = []
++        for i, options in enumerate(meta['option_hidden']):
++            k = self.k(self.dropout(self.norm(options.float())))  # [n, dim]
++            out.append((k @ q[i]) * self.scale)
++        return out
++
++    @classmethod
++    def from_tokenizer(cls, tokenizer, config=None) -> 'PointerOptionHead':
++        return cls(_text_hidden_size(config))
++
++
++def _text_hidden_size(config) -> int:
++    for cfg in (config, getattr(config, 'text_config', None)):
++        if cfg is not None and getattr(cfg, 'hidden_size', None):
++            return int(cfg.hidden_size)
++    raise ValueError('decision head: the model config has no hidden_size')
++
++
+ class EvidenceRoutingLayer(nn.Module):
+     """One cross-attention block of Clef's `JointSchemaHead`."""
+ 
+diff --git a/swift/model/models/decision.py b/swift/model/models/decision.py
+index af03d0b..88bbf33 100644
+--- a/swift/model/models/decision.py
++++ b/swift/model/models/decision.py
+@@ -1,10 +1,12 @@
+ # Copyright (c) ModelScope Contributors. All rights reserved.
++import torch
+ from contextlib import contextmanager
+ from functools import wraps
+ from transformers import PretrainedConfig, PreTrainedModel
+ from typing import Optional
+ 
+-from swift.model.decision_head import ClefJointSchemaHead, JevVerbalizerHead, OmniJevHead, ScoringHead
++from swift.model.decision_head import (ClefJointSchemaHead, JeffResidualHead, JevVerbalizerHead, OmniJevHead,
++                                       PointerOptionHead, ScoringHead, decision_head_type)
+ from swift.model.omnijev_branch import (OPT_CLOSE, OPT_OPEN, add_option_tokens, branch_questions, find_rope_owner,
+                                         is_hybrid, prefix_inputs, rope_positions, rows_from_ids)
+ from swift.model.patcher import patch_module_forward
+@@ -56,13 +58,83 @@ class ScoringModelLoader(ModelLoader):
+     def _scoring_head_forward(self, *args, head: ScoringHead, origin_forward, **kwargs):
+         meta = kwargs.pop('decision_meta', None)
+         kwargs.pop('labels', None)
+-        kwargs['output_hidden_states'] = True
+         kwargs['return_dict'] = True
++        if head.reads_last_token and meta is not None:
++            return ScoringModelLoader._last_token_forward(head, origin_forward, meta, args, kwargs)
++        if head.reads_hidden_positions:
++            return ScoringModelLoader._positions_forward(self, head, origin_forward, meta, args, kwargs)
++        kwargs['output_hidden_states'] = True
+         output = origin_forward(*args, **kwargs)
+         hidden_states = output.hidden_states[-1]
+         lm_logits = output.logits if head.needs_lm_logits else None
+         return head(hidden_states, lm_logits, meta)
+ 
++    @staticmethod
++    def _last_token_forward(head: ScoringHead, origin_forward, meta, args, kwargs):
++        """lm_head only at each question's readout position, via the base model's `logits_to_keep`.
++
++        The base model still applies its own post-processing (e.g. Gemma's final logit softcapping), so the
++        logits equal the full-sequence ones at those positions. No hidden states are requested.
++        """
++        ref = kwargs.get('input_ids', args[0] if args else None)
++        if ref is None:
++            ref = kwargs['inputs_embeds']
++        rows, cols = JevVerbalizerHead._readout_positions(meta['record_index'], meta, ref.shape[1], ref.device)
++        keep, inverse = torch.unique(cols, return_inverse=True)  # distinct positions; right padding gives <= batch
++        kwargs['logits_to_keep'] = keep
++        logits = origin_forward(*args, **kwargs).logits
++        if logits.shape[1] == keep.numel():
++            read_logits = logits[rows, inverse]  # [total_q, vocab]
++        else:  # the model ignored logits_to_keep and returned every position
++            read_logits = logits[rows, cols]
++        return head(None, read_logits, {**meta, 'lm_logits_at_readout': True})
++
++    @staticmethod
++    def _positions_forward(model, head: ScoringHead, origin_forward, meta, args, kwargs):
++        """The final hidden states (lm_head's input) and logits at each question's last prompt token, and for heads
++        with `reads_option_positions` at each option's last token (`meta['option_spans']`, one (start, end) token span
++        per option, relative to the unpadded sequence). The base model runs lm_head only at those positions
++        (`logits_to_keep`); a forward hook on lm_head captures its input there.
++        """
++        ref = kwargs.get('input_ids', args[0] if args else None)
++        if ref is None:
++            ref = kwargs['inputs_embeds']
++        padded_len, device = ref.shape[1], ref.device
++        rows, cols = JevVerbalizerHead._readout_positions(meta['record_index'], meta, padded_len, device)
++        all_rows, all_cols = [rows], [cols]
++        if head.reads_option_positions:
++            seq_lens = meta.get('seq_lens')
++            opt_rows, opt_cols, sizes = [], [], []
++            for ri, spans in zip(meta['record_index'], meta['option_spans']):
++                pad = padded_len - int(seq_lens[ri]) if meta.get('left_padding') and seq_lens is not None else 0
++                opt_rows += [int(ri)] * len(spans)
++                opt_cols += [pad + int(end) - 1 for _, end in spans]
++                sizes.append(len(spans))
++            if sizes != [int(n) for n in meta['n_options']]:
++                raise ValueError(f'decision: option positions {sizes} do not match the option counts '
++                                 f'{meta["n_options"]}; the template must record option_spans for this head.')
++            all_rows.append(torch.as_tensor(opt_rows, dtype=torch.long, device=device))
++            all_cols.append(torch.as_tensor(opt_cols, dtype=torch.long, device=device))
++        flat_rows, flat_cols = torch.cat(all_rows), torch.cat(all_cols)
++        keep, inverse = torch.unique(flat_cols, return_inverse=True)
++        kwargs['logits_to_keep'] = keep
++        captured = []
++        hook = model.get_output_embeddings().register_forward_hook(lambda m, inp, out: captured.append(inp[0]))
++        try:
++            logits = origin_forward(*args, **kwargs).logits
++        finally:
++            hook.remove()
++        hidden = captured[-1]
++        if hidden.shape[1] != keep.numel():
++            raise RuntimeError(f'decision: the base model ignored logits_to_keep ({hidden.shape[1]} positions for '
++                               f'{keep.numel()} kept)')
++        n_q = rows.numel()
++        flat_hidden = hidden[flat_rows, inverse]  # [total_q + total_options, d]
++        meta = {**meta, 'readout_hidden': flat_hidden[:n_q], 'readout_logits': logits[rows, inverse[:n_q]]}
++        if head.reads_option_positions:
++            meta['option_hidden'] = list(torch.split(flat_hidden[n_q:], sizes))
++        return head(None, None, meta)
++
+     @staticmethod
+     def _match_head_dtype_device(model: PreTrainedModel, head: ScoringHead) -> ScoringHead:
+         ref_weight = None
+@@ -288,11 +360,26 @@ register_model(
+ class GenericDecisionLoader(ScoringModelLoader):
+     head_cls = JevVerbalizerHead
+ 
++    def get_processor(self, model_dir: str, config: PretrainedConfig) -> Processor:
++        # A text decision model: always the tokenizer, also for checkpoints that ship a multimodal processor
++        # (e.g. Qwen3.5), whose processor would otherwise be picked and lack the template's model_info.
++        from transformers import AutoTokenizer
++        self.auto_tokenizer_cls = AutoTokenizer
++        return super().get_processor(model_dir, config)
++
+     def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor,
+                   model_kwargs) -> PreTrainedModel:
+         model = ModelLoader.get_model(self, model_dir, config, processor, model_kwargs)
+         tokenizer = self._get_tokenizer(processor)
+-        head = self.head_cls.from_tokenizer(tokenizer, config=config)
++        head_type = decision_head_type()
++        head_cls = {'jeff': JeffResidualHead, 'pointer': PointerOptionHead}.get(head_type, self.head_cls)
++        if head_type == 'letter16':
++            head = head_cls.from_tokenizer(tokenizer, config=config, n_letters=16)
++            head.head_type = 'letter16'
++        else:
++            head = head_cls.from_tokenizer(tokenizer, config=config)
++        if head_type == 'letter_nobias':
++            head = head.without_bias()
+         self.attach_scoring_head(model, head)
+         from swift.model.decision_head import maybe_load_trained_scoring_head
+         maybe_load_trained_scoring_head(model, model_dir)
+diff --git a/swift/template/constant.py b/swift/template/constant.py
+index 984e41d..359155c 100644
+--- a/swift/template/constant.py
++++ b/swift/template/constant.py
+@@ -137,6 +137,7 @@ class LLMTemplateType:
+     spark2_5 = 'spark2_5'
+ 
+     generic_decision = 'generic_decision'
++    generic_decision_chat = 'generic_decision_chat'
+ 
+ 
+ class RMTemplateType:
+diff --git a/swift/template/templates/decision.py b/swift/template/templates/decision.py
+index dc69f89..e749fe6 100644
+--- a/swift/template/templates/decision.py
++++ b/swift/template/templates/decision.py
+@@ -42,17 +42,19 @@ class DecisionTemplate:
+         [decision]:
+ 
+     Subclasses set ``_error_prefix`` for model-specific error messages and may override
+-    ``_max_choice_options`` to cap the number of ``choice`` options.
++    ``_max_choice_options`` to cap the number of ``choice`` options. With ``_letter_all_kinds``,
++    ``noul`` and ``score`` options are lettered too (``A) ...``), for heads that read the letters.
+     """
+     _error_prefix: str = 'Decision'
+     _max_choice_options: int = len(_OPTION_LETTERS)
++    _letter_all_kinds: bool = False
+ 
+     def _render_s1_prompt(self, fields: Dict[str, Any]) -> str:
+         kind = fields['kind']
+         options: List[str] = fields['options']
+-        if kind == 'choice':
++        if kind == 'choice' or self._letter_all_kinds:
+             if len(options) > self._max_choice_options:
+-                raise ValueError(f'{self._error_prefix} choice supports at most {self._max_choice_options} options, '
++                raise ValueError(f'{self._error_prefix} {kind} supports at most {self._max_choice_options} options, '
+                                  f'got {len(options)}.')
+             lines = [f'{_OPTION_LETTERS[i]}) {opt}' for i, opt in enumerate(options)]
+         else:
+@@ -134,8 +136,10 @@ register_template(QwenTemplateMeta(MLLMTemplateType.jev, template_cls=JevTemplat
+ 
+ 
+ class GenericDecisionTemplate(DecisionTemplate, Template):
++    """Letter readout for every kind: options are lettered A..Z and the head reads those letters."""
+ 
+     _error_prefix = 'Decision'
++    _letter_all_kinds = True
+ 
+ 
+ register_template(
+@@ -147,6 +151,85 @@ register_template(
+         template_cls=GenericDecisionTemplate,
+         default_system=None))
+ 
++_SEMIF_SYSTEM = ('Apply the supplied criterion to the supplied evidence. Choose exactly one listed option. '
++                 'Respond with only its uppercase letter, with no explanation or reasoning.')
++
++
++class GenericDecisionChatTemplate(GenericDecisionTemplate):
++    """SemIf's chat prompt for chat models (`--template generic_decision_chat`), with the same letter readout.
++
++    A fixed system message, then the question as one JSON object ``{"evidence", "criterion", "options": [{"letter",
++    "description"}]}``, rendered with the model's own chat template (thinking off, generation prompt added). The head
++    reads the option letters at the last token of the generation prompt, as in ``GenericDecisionTemplate``.
++    """
++
++    def _render_chat(self, inputs: StdTemplateInputs) -> Tuple[str, Dict[str, Any]]:
++        fields = self._decision_fields(inputs)
++        options = fields['options']
++        if len(options) > self._max_choice_options:
++            raise ValueError(f'{self._error_prefix} {fields["kind"]} supports at most {self._max_choice_options} '
++                             f'options, got {len(options)}.')
++        payload = {
++            'evidence': fields['state'],
++            'criterion': fields['question'],
++            'options': [{
++                'letter': _OPTION_LETTERS[i],
++                'description': option
++            } for i, option in enumerate(options)],
++        }
++        messages = [{'role': 'system', 'content': _SEMIF_SYSTEM},
++                    {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False)}]
++        chat_template = getattr(self.tokenizer, 'chat_template', None) or ''
++        kwargs = {'enable_thinking': False} if 'enable_thinking' in chat_template else {}
++        text = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True, **kwargs)
++        return text, payload
++
++    def _swift_encode(self, inputs: StdTemplateInputs):
++        return [self._render_chat(inputs)[0]], [0.], 0
++
++    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
++        encoded = super()._encode(inputs)
++        from swift.model.decision_head import decision_head_type
++        if decision_head_type() == 'pointer':
++            text, payload = self._render_chat(inputs)
++            encoded['decision_meta']['option_spans'] = [self._option_token_spans(encoded['input_ids'], text, payload)]
++        return encoded
++
++    def _option_token_spans(self, input_ids: List[int], text: str, payload: Dict[str, Any]) -> List[Tuple[int, int]]:
++        """Per option, the token span (start, end) whose last token holds the closing brace of the option's JSON object
++        `{"letter": ..., "description": ...}`, the token that has just read the whole option (the pointer head's key)."""
++        enc = self.tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
++        if list(enc['input_ids']) != list(input_ids):
++            raise ValueError('decision: re-tokenizing the prompt does not reproduce the encoded input_ids, so option '
++                             'positions cannot be located (a truncated or rewritten prompt?).')
++        payload_json = json.dumps(payload, ensure_ascii=False)
++        cursor = text.find(payload_json)
++        if cursor < 0:
++            raise ValueError('decision: the chat template changed the JSON payload; option positions cannot be located.')
++        cursor = text.index('"options": [', cursor)
++        ends = []
++        for option in payload['options']:
++            start = text.index(json.dumps(option, ensure_ascii=False), cursor)
++            cursor = start + len(json.dumps(option, ensure_ascii=False))
++            ends.append(cursor - 1)  # the option's closing brace
++        offsets = enc['offset_mapping']
++        spans, t = [], 0
++        for end in ends:
++            while t < len(offsets) and offsets[t][1] <= end:
++                t += 1
++            spans.append((t, t + 1))
++        return spans
++
++
++register_template(
++    TemplateMeta(
++        LLMTemplateType.generic_decision_chat,
++        prefix=[],
++        prompt=['{{QUERY}}'],
++        chat_sep=None,
++        template_cls=GenericDecisionChatTemplate,
++        default_system=None))
++
+ # Clef's fixed system prompt / chat scaffolding
+ # The whole sequence is assembled by hand (NOT via a chat template) so the token spans the
+ # JointSchemaHead pools over land exactly where encode_record puts them.
+diff --git a/swift/trainers/decision_trainer.py b/swift/trainers/decision_trainer.py
+index c168685..d60de58 100644
+--- a/swift/trainers/decision_trainer.py
++++ b/swift/trainers/decision_trainer.py
+@@ -1,4 +1,5 @@
+ # Copyright (c) ModelScope Contributors. All rights reserved.
++import os
+ import torch
+ from peft import PeftModel
+ 
+@@ -30,6 +31,25 @@ class ScoringTrainer(Trainer):
+             if p.dtype == torch.float16:
+                 p.data = p.data.to(torch.float32)
+ 
++    def create_optimizer(self, model=None):
++        """With SWIFT_HEAD_LR set, the scoring head's parameters get their own learning rate (one extra param group,
++        same schedule): a randomly initialised head (e.g. the pointer head) needs a bigger step than the LoRA."""
++        optimizer = super().create_optimizer(model)
++        head_lr = os.environ.get('SWIFT_HEAD_LR')
++        if optimizer is None or not head_lr:
++            return optimizer
++        head_ids = {id(p) for n, p in self.model.named_parameters() if 'scoring_head' in n and p.requires_grad}
++        moved = [p for g in optimizer.param_groups for p in g['params'] if id(p) in head_ids]
++        if not moved:
++            return optimizer
++        template = {k: v for k, v in optimizer.param_groups[0].items() if k != 'params'}
++        for g in optimizer.param_groups:
++            g['params'] = [p for p in g['params'] if id(p) not in head_ids]
++        optimizer.param_groups = [g for g in optimizer.param_groups if g['params']]
++        optimizer.add_param_group({**template, 'params': moved, 'lr': float(head_lr), 'weight_decay': 0.0})
++        logger.info(f'decision: scoring_head ({sum(p.numel() for p in moved)} parameters) at learning rate {head_lr}.')
++        return optimizer
++
+     def _save(self, output_dir=None, state_dict=None):
+         super()._save(output_dir, state_dict)
+         output_dir = output_dir if output_dir is not None else self.args.output_dir
+diff --git a/swift/utils/transformers_utils.py b/swift/utils/transformers_utils.py
+index 5df85de..c458e38 100644
+--- a/swift/utils/transformers_utils.py
++++ b/swift/utils/transformers_utils.py
+@@ -187,7 +187,8 @@ def find_all_linears(model, model_arch=None, extra_layers=None, sub_module=None)
+         lm_head_name = 'lm_head'
+     # 'score', 'classifier': classification model
+     # 'v_head': reward model
+-    ignore_layers = [lm_head_name, 'score', 'v_head', 'classifier'] + ['lora_A', 'lora_B', 'base_layer']
++    # 'scoring_head': the decision heads (swift/model/decision_head.py), trained in full, never LoRA-wrapped
++    ignore_layers = [lm_head_name, 'score', 'v_head', 'classifier', 'scoring_head'] + ['lora_A', 'lora_B', 'base_layer']
+     ignore_linear_cls = [
+         'glulinear',  # phi4-mm
+         'gemma4clippablelinear',  # gemma4

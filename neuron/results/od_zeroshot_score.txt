@@ -1,0 +1,5 @@
+Capability 72.9  (Intelligence 75.6, Calibration 70.1);  2352 of 2352 items predicted
+  choice  accuracy  87.6%  competence  84.2  calibration  57.4
+  noul    accuracy  90.3%  competence  78.4  calibration  80.8
+  score   accuracy  74.7%  competence  64.2  calibration  72.2
+Distance to the true probabilities on the 129 calibration items (mean TVD, 0 = exact): 0.359
